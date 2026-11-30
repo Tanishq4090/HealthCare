@@ -2562,355 +2562,330 @@ export default function Clients() {
                                 );
                             }
 
-                            // 2. Expanded Card View (Issue 1, with fixes for Issues 2, 4, 5)
-                            return sortedFilteredClients.map((client, idx) => {
-                                const isSelected = selectedClientIds.has(client.id);
-                                return (
-                                <div
-                                    key={client.id}
-                                    onClick={() => setInspectingClient(client)}
-                                    className={`p-4 rounded-lg border transition-all group cursor-pointer ${
-                                        isSelected
-                                            ? 'border-[#1AA6A8] bg-teal-50/20 ring-2 ring-[#1AA6A8]/20 shadow-sm'
-                                            : 'border-slate-200 bg-white hover:border-primary/30 hover:shadow-sm'
-                                    }`}
-                                >
-                                    {/* 1. Card Top Bar: Checkbox, # Serial Number, Client ID (CL-0037) & Scope on Left + Added Date & Status on Right */}
-                                    <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-slate-100 flex-wrap">
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            <input
-                                                type="checkbox"
-                                                checked={isSelected}
-                                                onChange={() => handleToggleSelect(client.id)}
-                                                onClick={(e) => e.stopPropagation()}
-                                                className="w-4 h-4 rounded text-teal-600 focus:ring-teal-500 border-slate-300 cursor-pointer accent-[#1AA6A8] mr-0.5"
-                                                title={`Select ${client.name}`}
-                                            />
-                                            <span className="font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded text-[11px] border border-slate-200/90 shadow-2xs" title={`Client #${idx + 1} in current view`}>
-                                                #{idx + 1}
-                                            </span>
-                                            {client.id && (
-                                                <button
-                                                    type="button"
-                                                    onClick={(e) => handleCopyClientId(client.displayId || client.id, e)}
-                                                    className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 px-2.5 py-0.5 rounded-md border border-teal-200/80 transition-all cursor-pointer group shadow-2xs"
-                                                    title={`Full Client UUID: ${client.id}\nClick to copy ${client.displayId || 'Client ID'}`}
-                                                >
-                                                    <span className="text-teal-600 text-[10px] font-sans font-semibold">ID:</span>
-                                                    <span className="font-bold text-teal-900">{client.displayId || 'CL-0001'}</span>
-                                                    {copiedClientIdBadge === (client.displayId || client.id) ? (
-                                                        <Check className="w-3 h-3 text-emerald-600 shrink-0" />
-                                                    ) : (
-                                                        <Copy className="w-3 h-3 text-teal-500 group-hover:text-teal-700 shrink-0" />
-                                                    )}
-                                                </button>
-                                            )}
-                                            {client.leadDisplayId && (
-                                                <span
-                                                    className="font-mono text-[11px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200"
-                                                    title={`Linked CRM Lead: ${client.leadDisplayId}`}
-                                                >
-                                                    {client.leadDisplayId}
-                                                </span>
-                                            )}
-                                            <span className="text-slate-300">•</span>
-                                            <span className="text-[11px] text-slate-500 font-medium">
-                                                {idx + 1} of {sortedFilteredClients.length} clients
-                                            </span>
-                                        </div>
-
-                                        <div className="flex items-center gap-2.5">
-                                        {client.created_at && (
-                                            <span className="text-[10px] text-slate-400 hidden sm:inline-block">
-                                                Added {new Date(client.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
-                                            </span>
-                                        )}
-                                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                                            client.status === 'Closed Won' ? 'bg-emerald-100 text-emerald-700' :
-                                            client.status === 'Monthly Billing' ? 'bg-blue-100 text-blue-700' :
-                                            client.status === 'Active Client' ? 'bg-teal-100 text-teal-700' :
-                                            client.status === 'Archived' ? 'bg-slate-100 text-slate-500' :
-                                            client.status === 'Trash' ? 'bg-red-100 text-red-600' :
-                                            'bg-slate-100 text-slate-600'
-                                        }`}>
-                                            {client.status === 'Closed Won' ? 'Closed' :
-                                             client.status === 'Monthly Billing' ? 'Billing' :
-                                             client.status === 'Active Client' ? 'Active' :
-                                             client.status === 'Archived' ? 'Archived' :
-                                             client.status === 'Trash' ? 'Trash' :
-                                             client.status}
-                                        </span>
-                                    </div>
-                                </div>
-
-                                {/* 2. Client Main Header: Building Icon + Name + City + Workers */}
-                                <div className="flex items-center gap-3 mb-3">
-                                    <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
-                                        <Building className="w-5 h-5 text-primary" />
-                                    </div>
-                                    <div>
-                                        <div className="flex items-center gap-2">
-                                            <h3 className="font-bold text-slate-900 group-hover:text-primary transition-colors">{client.name}</h3>
-                                            {(() => {
-                                                const city = client.city || extractCity(client);
-                                                return (
-                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 uppercase tracking-wider">
-                                                        <MapPin className="w-2.5 h-2.5 text-sky-600" /> {city}
-                                                    </span>
-                                                );
-                                            })()}
-                                        </div>
-                                        <p className="text-sm text-slate-500 flex items-center gap-1 mt-0.5">
-                                            <Users className="w-3.5 h-3.5" /> {client.activeWorkerCount} Active / {client.workerCount} Total Workers
-                                        </p>
-                                    </div>
-                                </div>
-
-                                {/* 3. Detail Columns */}
-                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-4 pt-4 border-t border-slate-100">
-                                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 flex flex-col justify-center">
-                                        <div className="flex items-center justify-between gap-1 mb-1">
-                                            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider flex items-center gap-1">
-                                                <Phone className="w-3 h-3" /> Contact
-                                            </p>
-                                            {client.phone && (
-                                                <div className="flex items-center gap-0.5">
-                                                    {/* WhatsApp button - only for users with full phone permission */}
-                                                    {canViewPhoneNumbers && (
-                                                        <a
-                                                            href={`https://wa.me/${(client.phone.replace(/\D/g, '').length === 10 ? '91' : '') + client.phone.replace(/\D/g, '')}`}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                            onClick={(e) => e.stopPropagation()}
-                                                            className="p-1 rounded-md text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
-                                                            title={`Chat on WhatsApp (${client.phone})`}
-                                                        >
-                                                            <MessageCircle className="w-3.5 h-3.5" />
-                                                        </a>
-                                                    )}
-                                                    {/* Copy button */}
-                                                    <button
-                                                        type="button"
-                                                        onClick={(e) => handleCopyPhone(client.phone, e)}
-                                                        className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
-                                                        title={canViewPhoneNumbers ? "Copy phone number" : "Copy masked phone"}
-                                                    >
-                                                        {copiedPhoneBadge === client.phone ? (
-                                                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                                        ) : (
-                                                            <Copy className="w-3.5 h-3.5" />
-                                                        )}
-                                                    </button>
-                                                </div>
-                                            )}
-                                        </div>
-                                        {client.phone ? (
-                                            canViewPhoneNumbers ? (
-                                                <a
-                                                    href={`tel:${client.phone.startsWith('+') ? client.phone : (client.phone.replace(/\D/g, '').length === 10 ? `+91${client.phone.replace(/\D/g, '')}` : `+${client.phone.replace(/\D/g, '')}`)}`}
-                                                    onClick={(e) => e.stopPropagation()}
-                                                    className="text-sm font-bold text-slate-700 hover:text-primary hover:underline truncate transition-colors font-mono inline-flex items-center gap-1 group/call"
-                                                    title={`Click to call ${client.phone}`}
-                                                >
-                                                    <Phone className="w-3 h-3 text-slate-400 group-hover/call:text-primary transition-colors shrink-0" />
-                                                    <span>{client.phone}</span>
-                                                </a>
-                                            ) : (
-                                                <div className="text-sm font-bold text-slate-700 truncate font-mono inline-flex items-center gap-1" title="Phone masked for role privacy">
-                                                    <Lock className="w-3 h-3 text-slate-400 shrink-0" />
-                                                    <span>{maskPhoneNumber(client.phone, false)}</span>
-                                                </div>
-                                            )
-                                        ) : (
-                                            <p className="text-sm font-bold text-slate-400 truncate">N/A</p>
-                                        )}
-                                    </div>
-
-                                    {/* Issue 2 Fix: Deposit Box with dedicated action row to prevent horizontal overflow */}
-                                    <div className={`p-2.5 rounded-xl border flex flex-col justify-between transition-all ${
-                                        client.depositStatus === 'pending'
-                                            ? 'bg-amber-50/60 border-amber-200'
-                                            : (client.depositStatus === 'settled' ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/50 border-emerald-100')
-                                    }`}>
-                                        {(() => {
-                                            const { currentDepositDateStr, settledDateStr, pastServiceName } = getClientDepositBreakdown(client);
-                                            const hasActive = Boolean(client.activeService || client.activeAssignment);
+                            // 2. Compact Responsive Card Grid View
+                            return (
+                                <div className="space-y-4">
+                                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                                        {sortedFilteredClients.map((client, idx) => {
+                                            const isSelected = selectedClientIds.has(client.id);
                                             return (
-                                                <div className="space-y-1.5">
-                                                    <div className="flex items-center justify-between gap-1 pb-1 border-b border-slate-200/60">
-                                                        <p className={`text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 truncate ${
-                                                            client.depositStatus === 'pending' 
-                                                                ? 'text-amber-700' 
-                                                                : (client.depositStatus === 'settled' ? 'text-slate-700' : 'text-emerald-700')
-                                                        }`}>
-                                                            <Wallet className="w-3 h-3 shrink-0" /> Security Deposit
-                                                        </p>
-                                                        <span className={`text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded-full border shrink-0 ${
-                                                            client.depositStatus === 'pending'
-                                                                ? 'bg-amber-100 text-amber-800 border-amber-300'
-                                                                : (client.depositStatus === 'settled'
-                                                                    ? 'bg-slate-200 text-slate-700 border-slate-300'
-                                                                    : 'bg-emerald-100 text-emerald-800 border-emerald-200')
-                                                        }`}>
-                                                            {client.depositStatus === 'pending' ? 'Pending' : (client.depositStatus === 'settled' ? 'Settled' : 'Paid')}
-                                                        </span>
-                                                    </div>
-
-                                                    {/* Current Deposit */}
-                                                    <div>
-                                                        <div className="flex items-baseline justify-between gap-1">
-                                                            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">
-                                                                Current Deposit:
+                                                <div
+                                                    key={client.id}
+                                                    onClick={() => setInspectingClient(client)}
+                                                    className={`p-3.5 rounded-xl border bg-white transition-all hover:shadow-md cursor-pointer flex flex-col justify-between gap-3 relative ${
+                                                        isSelected
+                                                            ? 'border-[#1AA6A8] bg-teal-50/15 ring-2 ring-[#1AA6A8]/20 shadow-xs'
+                                                            : 'border-slate-200 hover:border-teal-500/40'
+                                                    }`}
+                                                >
+                                                    {/* 1. Card Top Bar: Checkbox, # Serial Number, Client ID & Status */}
+                                                    <div className="flex items-center justify-between gap-1.5 pb-2 border-b border-slate-100">
+                                                        <div className="flex items-center gap-1.5 min-w-0">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={isSelected}
+                                                                onChange={() => handleToggleSelect(client.id)}
+                                                                onClick={(e) => e.stopPropagation()}
+                                                                className="w-4 h-4 rounded text-teal-600 focus:ring-teal-500 border-slate-300 cursor-pointer accent-[#1AA6A8] shrink-0"
+                                                                title={`Select ${client.name}`}
+                                                            />
+                                                            <span className="font-mono font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded text-[10px] border border-slate-200 shadow-2xs shrink-0" title={`Client #${idx + 1}`}>
+                                                                #{idx + 1}
                                                             </span>
-                                                            <span className={`text-xs font-extrabold ${
-                                                                client.depositStatus === 'pending' 
-                                                                    ? 'text-amber-800' 
-                                                                    : (hasActive ? 'text-emerald-700' : 'text-slate-600')
+                                                            {client.id && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => handleCopyClientId(client.displayId || client.id, e)}
+                                                                    className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 px-2 py-0.5 rounded border border-teal-200/80 transition-all cursor-pointer group shadow-2xs shrink-0"
+                                                                    title={`Click to copy ${client.displayId || 'Client ID'}`}
+                                                                >
+                                                                    <span className="text-teal-600 text-[9px] font-sans font-semibold">ID:</span>
+                                                                    <span className="font-bold">{client.displayId || 'CL-0001'}</span>
+                                                                    {copiedClientIdBadge === (client.displayId || client.id) ? (
+                                                                        <Check className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+                                                                    ) : (
+                                                                        <Copy className="w-2.5 h-2.5 text-teal-500 group-hover:text-teal-700 shrink-0" />
+                                                                    )}
+                                                                </button>
+                                                            )}
+                                                            {client.leadDisplayId && (
+                                                                <span
+                                                                    className="font-mono text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 shrink-0"
+                                                                    title={`Linked CRM Lead: ${client.leadDisplayId}`}
+                                                                >
+                                                                    {client.leadDisplayId}
+                                                                </span>
+                                                            )}
+                                                        </div>
+
+                                                        <div className="flex items-center gap-1.5 shrink-0">
+                                                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                                                client.status === 'Closed Won' ? 'bg-emerald-100 text-emerald-700' :
+                                                                client.status === 'Monthly Billing' ? 'bg-blue-100 text-blue-700' :
+                                                                client.status === 'Active Client' ? 'bg-teal-100 text-teal-700' :
+                                                                client.status === 'Archived' ? 'bg-slate-100 text-slate-500' :
+                                                                client.status === 'Trash' ? 'bg-red-100 text-red-600' :
+                                                                'bg-slate-100 text-slate-600'
                                                             }`}>
-                                                                {hasActive ? `₹${client.securityDeposit.toLocaleString('en-IN')}` : '₹0'}
+                                                                {client.status === 'Closed Won' ? 'Closed' :
+                                                                 client.status === 'Monthly Billing' ? 'Billing' :
+                                                                 client.status === 'Active Client' ? 'Active' :
+                                                                 client.status === 'Archived' ? 'Archived' :
+                                                                 client.status === 'Trash' ? 'Trash' :
+                                                                 client.status}
                                                             </span>
                                                         </div>
-                                                        {hasActive ? (
-                                                            currentDepositDateStr && (
-                                                                <p className="text-[10px] text-slate-400">
-                                                                    Since {currentDepositDateStr}
-                                                                </p>
-                                                            )
-                                                        ) : (
-                                                            <p className="text-[10px] text-slate-400">
-                                                                No active service
-                                                            </p>
-                                                        )}
                                                     </div>
 
-                                                    {/* Refunded / Settled Deposit */}
-                                                    <div className="pt-1 border-t border-slate-200/50">
-                                                        <div className="flex items-baseline justify-between gap-1">
-                                                            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">
-                                                                Refunded / Settled:
-                                                            </span>
-                                                            <span className="text-xs font-bold text-slate-700">
-                                                                {client.pastDepositTotal > 0 ? `₹${client.pastDepositTotal.toLocaleString('en-IN')}` : '₹0'}
-                                                            </span>
+                                                    {/* 2. Client Main Header: Name + City + Workers */}
+                                                    <div className="space-y-1">
+                                                        <div className="flex items-center justify-between gap-1.5">
+                                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                                <h3 className="font-bold text-sm text-slate-900 group-hover:text-primary transition-colors truncate">
+                                                                    {client.name}
+                                                                </h3>
+                                                                {(() => {
+                                                                    const city = client.city || extractCity(client);
+                                                                    return city ? (
+                                                                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-sky-50 text-sky-700 border border-sky-200 uppercase tracking-wider shrink-0">
+                                                                            <MapPin className="w-2.5 h-2.5 text-sky-600" /> {city}
+                                                                        </span>
+                                                                    ) : null;
+                                                                })()}
+                                                            </div>
+                                                            {client.created_at && (
+                                                                <span className="text-[10px] text-slate-400 shrink-0">
+                                                                    Added {formatDateDisplay(client.created_at)}
+                                                                </span>
+                                                            )}
                                                         </div>
-                                                        {client.pastDepositTotal > 0 && settledDateStr && (
-                                                            <p className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5 truncate" title={`Settled on ${settledDateStr} upon completion of ${pastServiceName}`}>
-                                                                <HistoryIcon className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                                                                <span>Settled on {settledDateStr}</span>
-                                                            </p>
+
+                                                        <div className="flex items-center gap-3 text-xs text-slate-500">
+                                                            <span className="flex items-center gap-1">
+                                                                <Users className="w-3 h-3 text-slate-400" />
+                                                                <strong className="text-slate-700">{client.activeWorkerCount}</strong> Active / {client.workerCount} Total
+                                                            </span>
+                                                            {client.serviceStartDate && (
+                                                                <span className="text-[10px] text-slate-400">
+                                                                    Service: {formatDateDisplay(client.serviceStartDate)}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+
+                                                    {/* 3. Contact & Security Deposit: Clean, compact, balanced */}
+                                                    <div className="space-y-1.5">
+                                                        {/* Contact Row */}
+                                                        <div className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-100 text-xs">
+                                                            <div className="flex items-center gap-1.5 min-w-0 font-mono font-bold text-slate-700">
+                                                                <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                                                {client.phone ? (
+                                                                    canViewPhoneNumbers ? (
+                                                                        <a
+                                                                            href={`tel:${client.phone.startsWith('+') ? client.phone : (client.phone.replace(/\D/g, '').length === 10 ? `+91${client.phone.replace(/\D/g, '')}` : `+${client.phone.replace(/\D/g, '')}`)}`}
+                                                                            onClick={(e) => e.stopPropagation()}
+                                                                            className="truncate hover:text-primary hover:underline"
+                                                                            title={`Call ${client.phone}`}
+                                                                        >
+                                                                            {client.phone}
+                                                                        </a>
+                                                                    ) : (
+                                                                        <span className="truncate">{maskPhoneNumber(client.phone, false)}</span>
+                                                                    )
+                                                                ) : (
+                                                                    <span className="text-slate-400 font-normal">No phone</span>
+                                                                )}
+                                                            </div>
+                                                            {client.phone && (
+                                                                <div className="flex items-center gap-0.5 shrink-0" onClick={e => e.stopPropagation()}>
+                                                                    {canViewPhoneNumbers && (
+                                                                        <a
+                                                                            href={`https://wa.me/${(client.phone.replace(/\D/g, '').length === 10 ? '91' : '') + client.phone.replace(/\D/g, '')}`}
+                                                                            target="_blank"
+                                                                            rel="noopener noreferrer"
+                                                                            className="p-1 rounded text-emerald-600 hover:bg-emerald-50 transition-colors"
+                                                                            title="Chat on WhatsApp"
+                                                                        >
+                                                                            <MessageCircle className="w-3.5 h-3.5" />
+                                                                        </a>
+                                                                    )}
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={(e) => handleCopyPhone(client.phone, e)}
+                                                                        className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors"
+                                                                        title="Copy Phone"
+                                                                    >
+                                                                        {copiedPhoneBadge === client.phone ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                                                    </button>
+                                                                </div>
+                                                            )}
+                                                        </div>
+
+                                                        {/* Security Deposit Row */}
+                                                        <div className={`flex items-center justify-between p-2 rounded-lg border text-xs ${
+                                                            client.depositStatus === 'pending'
+                                                                ? 'bg-amber-50/70 border-amber-200/80'
+                                                                : (client.depositStatus === 'settled' ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/50 border-emerald-100')
+                                                        }`}>
+                                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                                <Wallet className={`w-3.5 h-3.5 shrink-0 ${client.depositStatus === 'pending' ? 'text-amber-600' : (client.depositStatus === 'settled' ? 'text-slate-500' : 'text-emerald-600')}`} />
+                                                                <span className="text-[10px] font-bold text-slate-500 uppercase">Deposit:</span>
+                                                                <span className="font-extrabold text-xs text-slate-800">
+                                                                    ₹{(client.securityDeposit || 0).toLocaleString('en-IN')}
+                                                                </span>
+                                                                {client.pastDepositTotal > 0 && (
+                                                                    <span className="text-[10px] text-slate-400 truncate" title={`Settled: ₹${client.pastDepositTotal.toLocaleString('en-IN')}`}>
+                                                                        (₹{client.pastDepositTotal.toLocaleString('en-IN')} settled)
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <div className="flex items-center gap-1.5 shrink-0" onClick={e => e.stopPropagation()}>
+                                                                <span className={`text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full border ${
+                                                                    client.depositStatus === 'pending'
+                                                                        ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                                                        : (client.depositStatus === 'settled'
+                                                                            ? 'bg-slate-200 text-slate-700 border-slate-300'
+                                                                            : 'bg-emerald-100 text-emerald-800 border-emerald-200')
+                                                                }`}>
+                                                                    {client.depositStatus === 'pending' ? 'Pending' : (client.depositStatus === 'settled' ? 'Settled' : 'Paid')}
+                                                                </span>
+                                                                {client.depositStatus === 'pending' && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => openDepositModal(client)}
+                                                                        className="px-2 py-0.5 text-[10px] font-bold bg-amber-600 hover:bg-amber-700 text-white rounded transition-colors shadow-2xs cursor-pointer"
+                                                                        title="Collect Deposit"
+                                                                    >
+                                                                        Collect
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    {/* 4. Action Buttons Footer */}
+                                                    <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-100 mt-auto" onClick={(e) => e.stopPropagation()}>
+                                                        {client.status === 'Trash' ? (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleRestoreClient(client)}
+                                                                    className="flex-1 py-1.5 px-2 text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-all flex items-center justify-center gap-1 shadow-2xs"
+                                                                >
+                                                                    <ArchiveRestore className="w-3.5 h-3.5" /> Restore
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleDeleteClientClick(client)}
+                                                                    className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all"
+                                                                    title="Delete permanently"
+                                                                >
+                                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                                </button>
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <div className="flex items-center gap-1.5">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleRequestReview(client)}
+                                                                        className={`px-2 py-1 text-xs font-semibold rounded-lg transition-all flex items-center gap-1 border shadow-2xs ${
+                                                                            reviewSentIds.has(client.id)
+                                                                                ? 'text-slate-500 bg-slate-100 border-slate-200 hover:bg-slate-200'
+                                                                                : 'text-slate-700 bg-white border-slate-200 hover:bg-slate-50'
+                                                                        }`}
+                                                                        title="Request Google review"
+                                                                    >
+                                                                        <Star className="w-3 h-3 text-amber-500 fill-amber-500" />
+                                                                        <span>{reviewSentIds.has(client.id) ? 'Sent' : 'Review'}</span>
+                                                                    </button>
+
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => openDepositModal(client)}
+                                                                        className="px-2 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-all flex items-center gap-1 shadow-2xs"
+                                                                        title={client.depositStatus === 'pending' ? 'Deposit Invoice' : 'Deposit History'}
+                                                                    >
+                                                                        <Receipt className="w-3 h-3 text-slate-500" />
+                                                                        <span>Invoice</span>
+                                                                    </button>
+
+                                                                    {client.status === 'Closed Won' && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => openRestartModal(client)}
+                                                                            className="px-2 py-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-all flex items-center gap-1 shadow-2xs"
+                                                                            title="Restart Service"
+                                                                        >
+                                                                            <RotateCcw className="w-3 h-3" /> Restart
+                                                                        </button>
+                                                                    )}
+                                                                </div>
+
+                                                                <div className="flex items-center gap-1">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setInspectingClient(client)}
+                                                                        className="p-1.5 text-slate-500 hover:text-primary hover:bg-primary/10 rounded-lg transition-colors"
+                                                                        title="View full client details"
+                                                                    >
+                                                                        <Eye className="w-3.5 h-3.5" />
+                                                                    </button>
+
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleRemoveFromPipeline(client)}
+                                                                        className={`p-1.5 rounded-lg transition-colors ${
+                                                                            client.status === 'Archived'
+                                                                                ? 'text-emerald-600 hover:bg-emerald-50'
+                                                                                : 'text-slate-400 hover:text-red-500 hover:bg-red-50'
+                                                                        }`}
+                                                                        title={client.status === 'Archived' ? 'Reactivate' : 'Archive'}
+                                                                    >
+                                                                        {client.status === 'Archived' ? <Plus className="w-3.5 h-3.5" /> : <UserMinus className="w-3.5 h-3.5" />}
+                                                                    </button>
+                                                                </div>
+                                                            </>
                                                         )}
                                                     </div>
                                                 </div>
                                             );
-                                        })()}
-
-                                        {/* Dedicated Action Row inside box - never overflows card edge */}
-                                        <div className="mt-2 pt-1.5 border-t border-slate-200/50">
-                                            <button
-                                                type="button"
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    openDepositModal(client);
-                                                }}
-                                                className={`w-full text-[10px] font-bold py-1 px-2 rounded-lg border flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                                                    client.depositStatus === 'pending'
-                                                        ? 'text-amber-800 bg-amber-100/90 hover:bg-amber-200 border-amber-300'
-                                                        : 'text-slate-700 bg-white/90 hover:bg-white border-slate-200 shadow-2xs'
-                                                }`}
-                                                title="View deposit history, send invoice, or record payment"
-                                            >
-                                                <Receipt className="w-3 h-3" />
-                                                <span>{client.depositStatus === 'pending' ? 'Collect Deposit' : 'Deposit History'}</span>
-                                            </button>
-                                        </div>
+                                        })}
                                     </div>
 
-                                    {/* Action buttons */}
-                                    <div className="col-span-1 sm:col-span-2 lg:col-span-2 flex items-center gap-2 flex-wrap">
-                                        {client.status === 'Trash' ? (
-                                            <>
-                                                <button
-                                                    onClick={(e) => { e.stopPropagation(); handleRestoreClient(client); }}
-                                                    className="flex-1 px-3 py-2 text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl hover:bg-amber-100 transition-all flex items-center justify-center gap-1.5 shadow-sm"
-                                                >
-                                                    <ArchiveRestore className="w-3.5 h-3.5" /> Restore Client
-                                                </button>
-                                                <button
-                                                    onClick={(e) => { e.stopPropagation(); handleDeleteClientClick(client); }}
-                                                    className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all border border-transparent hover:border-red-100"
-                                                    title="Delete permanently"
-                                                >
-                                                    <Trash2 className="w-4 h-4" />
-                                                </button>
-                                            </>
-                                        ) : (
-                                            <>
-                                                <button
-                                                    onClick={(e) => { e.stopPropagation(); handleRequestReview(client); }}
-                                                    className={`flex-1 min-w-[100px] px-3 py-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-sm ${
-                                                        reviewSentIds.has(client.id)
-                                                            ? 'text-slate-500 bg-slate-100 border border-slate-200 hover:bg-slate-200'
-                                                            : 'text-slate-600 bg-white border border-slate-200 hover:bg-slate-50'
-                                                    }`}
-                                                >
-                                                    <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                                                    {reviewSentIds.has(client.id) ? 'Resend Review' : 'Review'}
-                                                </button>
-                                                {client.depositStatus === 'pending' ? (
-                                                    <button
-                                                        onClick={(e) => { e.stopPropagation(); openDepositModal(client); }}
-                                                        className="px-3 py-2 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl hover:bg-amber-100 transition-all flex items-center justify-center gap-1.5 shadow-xs"
-                                                        title="Share deposit invoice or record payment"
-                                                    >
-                                                        <Receipt className="w-3.5 h-3.5 text-amber-600" /> Deposit Invoice
-                                                    </button>
-                                                ) : client.pastDepositTotal > 0 && (
-                                                    <button
-                                                        onClick={(e) => { e.stopPropagation(); openDepositModal(client); }}
-                                                        className="px-2.5 py-2 text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 transition-all flex items-center justify-center gap-1.5 shadow-2xs"
-                                                        title="View complete deposit & service history"
-                                                    >
-                                                        <HistoryIcon className="w-3.5 h-3.5 text-slate-400" /> Deposit History
-                                                    </button>
-                                                )}
-                                                {client.status === 'Closed Won' && (
-                                                    <button
-                                                        onClick={(e) => { e.stopPropagation(); openRestartModal(client); }}
-                                                        className="flex-1 px-3 py-2 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl hover:bg-emerald-100 transition-all flex items-center justify-center gap-1.5 shadow-sm"
-                                                    >
-                                                        <RotateCcw className="w-3.5 h-3.5" /> Restart Service
-                                                    </button>
-                                                )}
-                                                {/* Issue 4 Fix: Labeled Button with Tooltip and Confirmation */}
+                                    {/* Bottom Selection & Count Bar for Cards */}
+                                    <div className="p-3 bg-white border border-slate-200 rounded-xl text-xs text-slate-500 flex items-center justify-between flex-wrap gap-2 shadow-2xs">
+                                        <div className="flex items-center gap-2">
+                                            <span>Showing {sortedFilteredClients.length} client{sortedFilteredClients.length !== 1 ? 's' : ''} in Cards view</span>
+                                            {selectedClientIds.size > 0 && (
+                                                <span className="font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full border border-teal-200 text-[11px]">
+                                                    {selectedClientIds.size} selected
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-3">
+                                            {selectedClientIds.size > 0 ? (
                                                 <button
                                                     type="button"
-                                                    onClick={(e) => { e.stopPropagation(); handleRemoveFromPipeline(client); }}
-                                                    className={`px-2.5 py-2 rounded-xl transition-all border text-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer ${
-                                                        client.status === 'Archived'
-                                                            ? 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
-                                                            : 'text-slate-600 bg-slate-50 border-slate-200 hover:text-red-600 hover:bg-red-50 hover:border-red-200'
-                                                    }`}
-                                                    title={client.status === 'Archived' ? 'Reactivate client (return to CRM pipeline)' : 'Archive / Deactivate client from pipeline'}
+                                                    onClick={handleClearSelection}
+                                                    className="text-xs font-semibold text-slate-500 hover:text-red-600 cursor-pointer"
                                                 >
-                                                    {client.status === 'Archived' ? (
-                                                        <>
-                                                            <Plus className="w-3.5 h-3.5 text-emerald-600" />
-                                                            <span>Reactivate</span>
-                                                        </>
-                                                    ) : (
-                                                        <>
-                                                            <UserMinus className="w-3.5 h-3.5 text-slate-500" />
-                                                            <span>Archive</span>
-                                                        </>
-                                                    )}
+                                                    Clear Selection
                                                 </button>
-                                            </>
-                                        )}
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleToggleSelectAll(sortedFilteredClients)}
+                                                    className="text-xs font-semibold text-teal-600 hover:text-teal-700 cursor-pointer"
+                                                >
+                                                    Select All Visible
+                                                </button>
+                                            )}
+                                            <span className="text-[11px] text-slate-400">Click any card to open full client dossier</span>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
-                        );
-                    });
+                            );
                         })()}
                     </div>
                 </div>
