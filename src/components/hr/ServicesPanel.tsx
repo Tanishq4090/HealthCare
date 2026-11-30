@@ -9,7 +9,7 @@
  * - Trigger monthly billing batch
  */
 
-import { useState, useEffect, useCallback, useMemo, Fragment } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, Fragment } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
@@ -232,6 +232,32 @@ export default function ServicesPanel({
     }, []);
 
     useEffect(() => { fetchServices(); }, [fetchServices]);
+
+    // Auto-Billing Check on Month-End: ensure month bills and payout ledgers exist
+    const hasAutoBilledRef = useRef(false);
+    useEffect(() => {
+        if (!isLastDayOfMonth || hasAutoBilledRef.current) return;
+        hasAutoBilledRef.current = true;
+
+        supabase
+            .from('service_bills')
+            .select('id')
+            .eq('period_end', monthEndStr)
+            .limit(1)
+            .then(async ({ data }) => {
+                if (!data || data.length === 0) {
+                    try {
+                        setIsBillingRunning(true);
+                        await generateMonthlyBilling(monthStartStr, monthEndStr);
+                        await fetchServices();
+                    } catch (err) {
+                        console.warn('Auto-billing initialization note:', err);
+                    } finally {
+                        setIsBillingRunning(false);
+                    }
+                }
+            });
+    }, [isLastDayOfMonth, monthStartStr, monthEndStr, fetchServices]);
 
     useEffect(() => {
         const sub = supabase
@@ -1602,7 +1628,11 @@ export default function ServicesPanel({
                                 </span>
                             </div>
                             <p className="text-xs text-slate-600 mt-0.5">
-                                Today is the last date of the month. All monthly client invoices and worker payout ledgers for <strong>{currentMonthLabel}</strong> have been generated and logged automatically.
+                                {isBillingRunning ? (
+                                    <span>Generating and logging monthly client invoices and worker payout ledgers for <strong>{currentMonthLabel}</strong>...</span>
+                                ) : (
+                                    <span>Today is the last date of the month. All monthly client invoices and worker payout ledgers for <strong>{currentMonthLabel}</strong> have been generated and logged in each client's ledger below.</span>
+                                )}
                             </p>
                         </div>
                     </div>

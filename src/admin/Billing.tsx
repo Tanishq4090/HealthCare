@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { FileText, CheckCircle2, AlertCircle, Building, Send, Edit3, X, Globe, QrCode, History, Search, Download, Loader2, Bot, ShieldCheck, Copy, Calendar } from 'lucide-react';
+import { FileText, CheckCircle2, AlertCircle, Building, Send, Edit3, X, Globe, QrCode, History, Search, Download, Loader2, Bot, ShieldCheck, Copy, Calendar, FileCheck } from 'lucide-react';
 
 const RupeeIcon = ({ className }: { className?: string }) => (
     <span className={`font-bold leading-none flex items-center justify-center ${className || ''}`} style={{ fontFamily: 'system-ui, sans-serif' }}>₹</span>
@@ -197,6 +197,7 @@ export default function Billing() {
     const [ciAttendanceVerified, setCiAttendanceVerified] = useState(true);
     const [ciAttendanceSummary, setCiAttendanceSummary] = useState<ClientAttendanceSummary | null>(null);
     const [isCiLoadingAttendance, setIsCiLoadingAttendance] = useState(false);
+    const [isSavingToLedger, setIsSavingToLedger] = useState(false);
 
     const handleCiDaysChange = (newDays: number) => {
         setCiDays(newDays);
@@ -4267,6 +4268,145 @@ export default function Billing() {
                                         className="flex-1 sm:flex-none px-5 py-2.5 rounded-xl font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition-all shadow-sm flex items-center justify-center gap-2 whitespace-nowrap"
                                     >
                                         <FileText className="w-4 h-4" /> Preview
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            if (!clientInvoiceBill) return;
+                                            setIsSavingToLedger(true);
+                                            const toastId = toast.loading('Generating invoice & saving to billing ledger...');
+                                            try {
+                                                await commitClientInvoiceDraft();
+                                                const invoiceNo = `INV-C${Math.floor(Math.random() * 9000) + 1000}`;
+                                                const formatDateStr = (ds: string) => {
+                                                    if (!ds) return '';
+                                                    const [y, m, d] = ds.split('-');
+                                                    return `${d}/${m}/${y}`;
+                                                };
+                                                const formattedPeriod = (ciStartDate && ciEndDate)
+                                                    ? `${formatDateStr(ciStartDate)} To ${formatDateStr(ciEndDate)}`
+                                                    : 'As agreed';
+
+                                                // 1. Generate PDF via Supabase Edge Function
+                                                let invoicePdfUrl = '';
+                                                try {
+                                                    const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
+                                                    const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
+                                                    const invResp = await fetch(`${SUPABASE_URL}/functions/v1/generate-invoice`, {
+                                                        method: 'POST',
+                                                        headers: {
+                                                            'Content-Type': 'application/json',
+                                                            Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+                                                        },
+                                                        body: JSON.stringify({
+                                                            lead_id: clientInvoiceBill.client_id,
+                                                            manual_invoice: true,
+                                                            rate_per_day: ciRate,
+                                                            start_date: ciStartDate,
+                                                            end_date: ciEndDate,
+                                                            deposit_collected: depositDeducted,
+                                                            service_period: formattedPeriod,
+                                                            invoice_date: todayInputDate(),
+                                                            due_date: invoiceDueDate || todayInputDate(),
+                                                            invoice_number: invoiceNo,
+                                                            is_deposit: false,
+                                                            client_name: clientInvoiceBill.client,
+                                                            client_phone: clientInvoiceBill.client_phone,
+                                                            client_address: clientInvoiceBill.client_address,
+                                                            service_name: clientInvoiceBill.service_category || clientInvoiceBill.rawAssignment?.service_name || 'Old Age Care',
+                                                            service_hours: clientInvoiceBill.shift_duration || '24',
+                                                        }),
+                                                    });
+                                                    if (invResp.ok) {
+                                                        const invData = await invResp.json();
+                                                        if (invData.public_url) invoicePdfUrl = invData.public_url;
+                                                    }
+                                                } catch (pdfErr) {
+                                                    console.warn('PDF generation note:', pdfErr);
+                                                }
+
+                                                // 2. Identify target service ID
+                                                let targetServiceId = clientInvoiceBill.rawAssignment?.service_id || clientInvoiceBill.service_id;
+                                                if (!targetServiceId && clientInvoiceBill.client_id) {
+                                                    const { data: svcRow } = await supabase
+                                                        .from('services')
+                                                        .select('id')
+                                                        .or(`client_id.eq.${clientInvoiceBill.client_id},lead_id.eq.${clientInvoiceBill.client_id}`)
+                                                        .eq('status', 'active')
+                                                        .order('created_at', { ascending: false })
+                                                        .limit(1)
+                                                        .maybeSingle();
+                                                    targetServiceId = svcRow?.id;
+                                                }
+
+                                                // 3. Persist to unified service_bills ledger
+                                                if (targetServiceId) {
+                                                    await recordServiceInvoice({
+                                                        serviceId: targetServiceId,
+                                                        clientId: clientInvoiceBill.client_id,
+                                                        periodStart: ciStartDate,
+                                                        periodEnd: ciEndDate,
+                                                        totalDays: ciDays,
+                                                        dailyRateUsed: ciRate,
+                                                        amount: isRefund ? 0 : payable,
+                                                        invoiceNumber: invoiceNo,
+                                                        invoicePdfUrl: invoicePdfUrl || '',
+                                                        type: 'recurring',
+                                                    });
+                                                }
+
+                                                // 4. Update legacy assignment table if applicable
+                                                if (clientInvoiceBill.id && !String(clientInvoiceBill.id).startsWith('manual-')) {
+                                                    await supabase
+                                                        .from('worker_assignments')
+                                                        .update({
+                                                            final_invoice_generated: true,
+                                                            invoice_pdf_url: invoicePdfUrl || undefined,
+                                                            final_invoice_number: invoiceNo,
+                                                            ...(ciRate > 0 ? { client_billing_rate: ciRate } : {}),
+                                                        })
+                                                        .eq('id', clientInvoiceBill.id);
+                                                }
+
+                                                // 5. Update local state & refresh services panel
+                                                setMonthlyBills(prev =>
+                                                    prev.map(b =>
+                                                        b.id === clientInvoiceBill.id
+                                                            ? {
+                                                                  ...b,
+                                                                  invoice_no: invoiceNo,
+                                                                  status: 'Logged',
+                                                                  amount: `₹${(isRefund ? 0 : payable).toLocaleString('en-IN')}`,
+                                                              }
+                                                            : b,
+                                                    ),
+                                                );
+
+                                                setServicesRefreshKey(k => k + 1);
+                                                setIsClientInvoiceOpen(false);
+                                                setClientInvoiceBill(null);
+                                                toast.success(`Invoice ${invoiceNo} generated & saved to Monthly Invoices & Billing Ledger!`, { id: toastId, duration: 4000 });
+                                            } catch (err: any) {
+                                                toast.error(err.message || 'Failed to generate and save invoice', { id: toastId });
+                                            } finally {
+                                                setIsSavingToLedger(false);
+                                            }
+                                        }}
+                                        disabled={isSavingToLedger}
+                                        className="flex-1 sm:flex-none px-5 py-2.5 rounded-xl font-bold text-white bg-[#1AA6A8] hover:bg-[#15898A] transition-all shadow-sm flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                                        title="Generate invoice PDF and save directly to Monthly Invoices & Billing Ledger without sending WhatsApp"
+                                    >
+                                        {isSavingToLedger ? (
+                                            <>
+                                                <Loader2 className="w-4 h-4 animate-spin" />
+                                                <span>Saving...</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <FileCheck className="w-4 h-4" />
+                                                <span>Generate &amp; Save to Ledger</span>
+                                            </>
+                                        )}
                                     </button>
                                     <button
                                         onClick={async () => {

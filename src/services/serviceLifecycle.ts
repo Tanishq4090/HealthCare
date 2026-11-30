@@ -1359,7 +1359,7 @@ export interface RecordServiceInvoiceParams {
     dailyRateUsed: number;
     amount: number;
     invoiceNumber: string;
-    invoicePdfUrl: string;
+    invoicePdfUrl?: string;
     type?: 'recurring' | 'final';
 }
 

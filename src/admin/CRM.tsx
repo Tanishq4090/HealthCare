@@ -1,7 +1,7 @@
 // v1.0.1 - Tick Confirmation Update
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, Mail, MessageSquare, Phone, CheckCircle2, FileText, Send, Users, Loader2, Mic, Plus, UserPlus, PhoneOff, Globe, Edit3, Pencil, X, Check, MessageCircle, Trash2, ArrowLeft, ArrowRight, Calendar, AlertCircle, AlertTriangle, Play, Pause, Volume2, ChevronDown, ChevronUp, RotateCcw, RefreshCw, Clock, TrendingUp, Activity, Star, QrCode, ArrowUpRight, CheckSquare, User, UserCheck, ListChecks, Search, XCircle, MapPin, Eye, EyeOff, HeartPulse, Sparkles, Table, LayoutList, Kanban, Copy, ArrowUp, ArrowDown, ArrowUpDown, Lock, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Bot, Mail, MessageSquare, Phone, CheckCircle2, FileText, Send, Users, Loader2, Mic, Plus, UserPlus, PhoneOff, Globe, Edit3, Pencil, X, Check, MessageCircle, Trash2, ArrowLeft, ArrowRight, Calendar, AlertCircle, AlertTriangle, Play, Pause, Volume2, ChevronDown, ChevronUp, RotateCcw, RefreshCw, Clock, TrendingUp, Activity, Star, QrCode, ArrowUpRight, CheckSquare, User, UserCheck, ListChecks, Search, XCircle, MapPin, Eye, EyeOff, HeartPulse, Sparkles, Table, LayoutList, Kanban, Copy, ArrowUp, ArrowDown, ArrowUpDown, Lock, ChevronLeft, ChevronRight, FileCheck } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
@@ -656,6 +656,7 @@ export default function CRM() {
     const [ciAttendanceVerified, setCiAttendanceVerified] = useState(true);
     const [ciAttendanceSummary, setCiAttendanceSummary] = useState<ClientAttendanceSummary | null>(null);
     const [isCiLoadingAttendance, setIsCiLoadingAttendance] = useState(false);
+    const [isCiSavingToLedger, setIsCiSavingToLedger] = useState(false);
     const [ciLeadId, setCiLeadId] = useState('');
     const [addLeadConfirmDuplicate, setAddLeadConfirmDuplicate] = useState(false);
     const [showFullTimeline, setShowFullTimeline] = useState(false);
@@ -8298,17 +8299,14 @@ export default function CRM() {
                                                 <div>
                                                     <div className="flex items-center justify-between mb-1">
                                                         <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wide">End Date</label>
-                                                        <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-[11px] font-bold text-[#1AA6A8] hover:text-[#15898A]">
+                                                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
                                                             <input
                                                                 type="checkbox"
                                                                 checked={isInvoiceOngoing}
                                                                 onChange={e => {
-                                                                    const checked = e.target.checked;
-                                                                    setIsInvoiceOngoing(checked);
-                                                                    if (checked) {
-                                                                        setInvoiceEndDate('');
-                                                                    } else {
-                                                                        const d = new Date(invoiceStartDate || new Date());
+                                                                    setIsInvoiceOngoing(e.target.checked);
+                                                                    if (e.target.checked) {
+                                                                        const d = new Date();
                                                                         d.setDate(d.getDate() + 30);
                                                                         setInvoiceEndDate(d.toISOString().split('T')[0]);
                                                                     }
@@ -11778,6 +11776,109 @@ export default function CRM() {
                             <div className="p-5 border-t border-slate-100 bg-slate-50 flex flex-col-reverse sm:flex-row justify-end gap-3 rounded-b-2xl">
                                 <button onClick={() => setIsClientInvoiceOpen(false)} className="px-5 py-2.5 rounded-xl font-semibold text-slate-600 hover:bg-slate-200 transition-colors w-full sm:w-auto text-center">Cancel</button>
                                 <div className="flex gap-3 flex-1 sm:flex-none w-full sm:w-auto">
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            const total = ciDays * ciRate;
+                                            const lead = clientInvoiceLead;
+                                            setIsCiSavingToLedger(true);
+                                            const toastId = toast.loading(`Generating invoice & saving to billing ledger...`);
+                                            try {
+                                                const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
+                                                const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
+                                                const formatDateStr = (ds: string) => {
+                                                    if (!ds) return '';
+                                                    const [y, m, d] = ds.split('-');
+                                                    return `${d}/${m}/${y}`;
+                                                };
+                                                const formattedPeriod = (ciStartDate && ciEndDate)
+                                                    ? `${formatDateStr(ciStartDate)} To ${formatDateStr(ciEndDate)}`
+                                                    : 'As agreed';
+                                                const generatedInvNo = `INV-C${Math.floor(Math.random() * 9000) + 1000}`;
+
+                                                // 1. Generate PDF
+                                                let invoicePdfUrl = '';
+                                                try {
+                                                    const invResp = await fetch(`${SUPABASE_URL}/functions/v1/generate-invoice`, {
+                                                        method: 'POST',
+                                                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${SUPABASE_ANON_KEY}` },
+                                                        body: JSON.stringify({
+                                                            lead_id: ciLeadId || lead.id,
+                                                            manual_invoice: true,
+                                                            rate_per_day: ciRate,
+                                                            start_date: ciStartDate,
+                                                            end_date: ciEndDate,
+                                                            deposit_collected: 0,
+                                                            service_period: formattedPeriod,
+                                                            invoice_number: generatedInvNo,
+                                                            is_deposit: false,
+                                                            client_name: lead.name,
+                                                            client_phone: lead.phone || lead.whatsapp_number,
+                                                            service_name: lead.service_interest,
+                                                            service_hours: lead.shift_duration,
+                                                        })
+                                                    });
+                                                    if (invResp.ok) {
+                                                        const invData = await invResp.json();
+                                                        if (invData.public_url) invoicePdfUrl = invData.public_url;
+                                                    }
+                                                } catch (pdfErr) {
+                                                    console.warn('PDF generation note:', pdfErr);
+                                                }
+
+                                                // 2. Record in unified service_bills ledger
+                                                const { data: activeSvc } = await supabase
+                                                    .from('services')
+                                                    .select('id')
+                                                    .or(`client_id.eq.${lead.id},lead_id.eq.${lead.id}`)
+                                                    .eq('status', 'active')
+                                                    .maybeSingle();
+
+                                                if (activeSvc?.id) {
+                                                    await recordServiceInvoice({
+                                                        serviceId: activeSvc.id,
+                                                        clientId: lead.id,
+                                                        periodStart: ciStartDate,
+                                                        periodEnd: ciEndDate,
+                                                        totalDays: ciDays,
+                                                        dailyRateUsed: ciRate,
+                                                        amount: total,
+                                                        invoiceNumber: generatedInvNo,
+                                                        invoicePdfUrl: invoicePdfUrl || '',
+                                                        type: 'recurring',
+                                                    });
+                                                }
+
+                                                // 3. Move lead to Monthly Billing stage
+                                                await supabase
+                                                    .from('crm_leads')
+                                                    .update({ pipeline_stage: 'Monthly Billing' })
+                                                    .eq('id', ciLeadId || lead.id);
+
+                                                setIsClientInvoiceOpen(false);
+                                                toast.success(`Invoice ${generatedInvNo} generated & saved to Monthly Billing ledger!`, { id: toastId, duration: 4000 });
+                                            } catch (err: any) {
+                                                toast.error(err.message || 'Failed to save invoice', { id: toastId });
+                                            } finally {
+                                                setIsCiSavingToLedger(false);
+                                            }
+                                        }}
+                                        disabled={isCiSavingToLedger}
+                                        className="flex-1 sm:flex-none px-5 py-2.5 rounded-xl font-bold text-white bg-[#1AA6A8] hover:bg-[#15898A] transition-all shadow-sm flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                                        title="Generate invoice and save directly to Monthly Invoices & Billing Ledger without sending WhatsApp"
+                                    >
+                                        {isCiSavingToLedger ? (
+                                            <>
+                                                <Loader2 className="w-4 h-4 animate-spin" />
+                                                <span>Saving...</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <FileCheck className="w-4 h-4" />
+                                                <span>Generate &amp; Save to Ledger</span>
+                                            </>
+                                        )}
+                                    </button>
                                     <button
                                         onClick={async () => {
                                             const total = ciDays * ciRate;
