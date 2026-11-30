@@ -890,7 +890,7 @@ export default function AdminLayout() {
                 </div>
 
                 {/* Navigation */}
-                <nav className={`flex-1 ${isSidebarCollapsed ? 'px-2' : 'px-3'} py-4 space-y-4 overflow-y-auto min-h-0`}>
+                <nav className={`flex-1 ${isSidebarCollapsed ? 'px-2' : 'px-3'} py-4 space-y-4 overflow-y-auto overflow-x-hidden min-h-0 hide-scrollbar`}>
                     {filteredSections.map((section, idx) => (
                         <div key={section.title || idx} className="space-y-1">
                             {section.title && !isSidebarCollapsed && (
@@ -909,7 +909,7 @@ export default function AdminLayout() {
                                             key={item.name}
                                             to={item.href}
                                             title={item.name}
-                                            className={`flex items-center ${isSidebarCollapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2'} rounded-lg font-medium text-xs sm:text-sm transition-all group relative ${active
+                                            className={`flex items-center ${isSidebarCollapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2'} rounded-lg font-medium text-xs sm:text-sm transition-all group ${active
                                                 ? 'bg-primary/10 text-primary font-bold shadow-xs'
                                                 : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                                                 }`}
@@ -918,11 +918,6 @@ export default function AdminLayout() {
                                                 <item.icon className={`w-4 h-4 shrink-0 ${active ? 'text-primary' : 'text-slate-400 group-hover:text-slate-700'}`} />
                                                 {!isSidebarCollapsed && <span className="truncate">{item.name}</span>}
                                             </div>
-                                            {isSidebarCollapsed && (
-                                                <div className="absolute left-full ml-2 px-2.5 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-md shadow-xl whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
-                                                    {item.name}
-                                                </div>
-                                            )}
                                         </Link>
                                     );
                                 })}
@@ -937,34 +932,24 @@ export default function AdminLayout() {
                         <Link
                             to="/admin/settings"
                             title="Access Control"
-                            className={`flex items-center ${isSidebarCollapsed ? 'justify-center p-2.5' : 'gap-3 px-3 py-2.5'} rounded-lg font-medium transition-colors group relative ${location.pathname === '/admin/settings' && !location.search.includes('tab=audit')
+                            className={`flex items-center ${isSidebarCollapsed ? 'justify-center p-2.5' : 'gap-3 px-3 py-2.5'} rounded-lg font-medium transition-colors group ${location.pathname === '/admin/settings' && !location.search.includes('tab=audit')
                                     ? 'bg-primary/10 text-primary'
                                     : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                                 }`}
                         >
                             <Settings className={`w-5 h-5 shrink-0 ${location.pathname === '/admin/settings' && !location.search.includes('tab=audit') ? 'text-primary' : 'text-slate-400 group-hover:text-slate-700'}`} />
                             {!isSidebarCollapsed && <span>Access Control</span>}
-                            {isSidebarCollapsed && (
-                                <div className="absolute left-full ml-2 px-2.5 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-md shadow-xl whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
-                                    Access Control
-                                </div>
-                            )}
                         </Link>
                         <Link
                             to="/admin/settings?tab=audit"
                             title="Audit & Access Log"
-                            className={`flex items-center ${isSidebarCollapsed ? 'justify-center p-2.5' : 'gap-3 px-3 py-2.5'} rounded-lg font-medium transition-colors group relative ${location.pathname === '/admin/settings' && location.search.includes('tab=audit')
+                            className={`flex items-center ${isSidebarCollapsed ? 'justify-center p-2.5' : 'gap-3 px-3 py-2.5'} rounded-lg font-medium transition-colors group ${location.pathname === '/admin/settings' && location.search.includes('tab=audit')
                                     ? 'bg-primary/10 text-primary'
                                     : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                                 }`}
                         >
                             <History className={`w-5 h-5 shrink-0 ${location.pathname === '/admin/settings' && location.search.includes('tab=audit') ? 'text-primary' : 'text-slate-400 group-hover:text-slate-700'}`} />
                             {!isSidebarCollapsed && <span>Audit & Access Log</span>}
-                            {isSidebarCollapsed && (
-                                <div className="absolute left-full ml-2 px-2.5 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-md shadow-xl whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
-                                    Audit & Access Log
-                                </div>
-                            )}
                         </Link>
                     </div>
                 )}
@@ -990,24 +975,17 @@ export default function AdminLayout() {
                     ) : (
                         <div className="flex flex-col items-center gap-2 py-1">
                             <div 
-                                className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center shrink-0 cursor-default group relative"
+                                className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center shrink-0 cursor-default group"
                                 title={`${user?.name || 'User'} (${user?.role?.replace('_', ' ') || 'Guest'})`}
                             >
                                 <span className="font-semibold text-slate-600 text-xs">{user?.avatar || 'U'}</span>
-                                <div className="absolute left-full ml-2 px-2.5 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-md shadow-xl whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
-                                    <p className="font-bold">{user?.name || 'User'}</p>
-                                    <p className="text-[10px] text-slate-300 capitalize">{user?.role?.replace('_', ' ') || 'Guest'}</p>
-                                </div>
                             </div>
                             <button 
                                 onClick={handleLogout} 
-                                className="p-2 rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors group relative"
+                                className="p-2 rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors group"
                                 title="Sign Out"
                             >
                                 <LogOut className="w-5 h-5" />
-                                <div className="absolute left-full ml-2 px-2.5 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-md shadow-xl whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
-                                    Sign Out
-                                </div>
                             </button>
                         </div>
                     )}
