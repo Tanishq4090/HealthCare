@@ -18,7 +18,7 @@ import {
     AlertTriangle, CheckCircle2, Clock, Search, Plus, FileText, Download,
     Send, X, ShieldCheck, MessageSquare, Check, Sparkles,
     Table as TableIcon, LayoutGrid, ArrowUpDown, ArrowUp, ArrowDown,
-    Copy, Phone, MapPin, Lock,
+    Copy, Phone, MapPin, Lock, Trash2, Edit3,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { supabase } from '../../lib/supabase';
@@ -27,7 +27,7 @@ import { maskPhoneNumber } from '../../utils/phoneMask';
 import { extractCity } from '../../utils/crm';
 import {
     getActiveServices, getAllServices,
-    releaseWorker, endService, generateMonthlyBilling,
+    releaseWorker, endService, generateMonthlyBilling, deleteServiceBill,
     type ServiceWithDetails, type EndServiceResult,
 } from '../../services/serviceLifecycle';
 import { calculateClientServiceDaysFromAttendance } from '../../utils/billingRate';
@@ -170,6 +170,8 @@ export default function ServicesPanel({
     const [isMonthEndBillingOpen, setIsMonthEndBillingOpen] = useState(false);
     const [isBatchSending, setIsBatchSending] = useState(false);
     const [batchProgress, setBatchProgress] = useState({ current: 0, total: 0 });
+    const [deletingBillId, setDeletingBillId] = useState<string | null>(null);
+    const [isDeletingBill, setIsDeletingBill] = useState(false);
 
     const now = new Date();
     const lastDayOfCurrentMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
@@ -418,6 +420,21 @@ export default function ServicesPanel({
             toast.error(err.message);
         } finally {
             setIsBillingRunning(false);
+        }
+    };
+
+    const handleDeleteBill = async (billId: string) => {
+        setIsDeletingBill(true);
+        const toastId = toast.loading('Deleting invoice log from ledger...');
+        try {
+            await deleteServiceBill(billId);
+            toast.success('Invoice log deleted successfully from billing ledger', { id: toastId });
+            setDeletingBillId(null);
+            await fetchServices();
+        } catch (err: any) {
+            toast.error(err.message || 'Failed to delete invoice log', { id: toastId });
+        } finally {
+            setIsDeletingBill(false);
         }
     };
 
@@ -823,7 +840,7 @@ export default function ServicesPanel({
                                                                 )}
                                                             </td>
                                                             <td className="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                                                                {onPreviewInvoice ? (
+                                                                {onPreviewInvoice && (
                                                                     <button
                                                                         onClick={(e) => {
                                                                             e.stopPropagation();
@@ -832,19 +849,57 @@ export default function ServicesPanel({
                                                                         className="inline-flex items-center gap-1 text-xs font-semibold text-[#1AA6A8] hover:text-[#148B8D] hover:bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-md transition-colors shadow-2xs cursor-pointer"
                                                                         title="Preview Invoice"
                                                                     >
-                                                                        <FileText className="w-3.5 h-3.5" /> Preview Invoice
+                                                                        <FileText className="w-3.5 h-3.5" /> Preview
                                                                     </button>
-                                                                ) : onPrepareInvoice && (
+                                                                )}
+                                                                {!isPaid && onPrepareInvoice && (
                                                                     <button
                                                                         onClick={(e) => {
                                                                             e.stopPropagation();
                                                                             onPrepareInvoice(service, bill);
                                                                         }}
-                                                                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#1AA6A8] hover:text-[#148B8D] hover:bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-md transition-colors shadow-2xs cursor-pointer"
-                                                                        title="Preview & Generate Invoice for this cycle"
+                                                                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-md transition-colors shadow-2xs cursor-pointer"
+                                                                        title="Edit invoice days, rate, or dates"
                                                                     >
-                                                                        <FileText className="w-3.5 h-3.5" /> Preview Invoice
+                                                                        <Edit3 className="w-3.5 h-3.5 text-slate-500" /> Edit
                                                                     </button>
+                                                                )}
+                                                                {!isPaid && (
+                                                                    deletingBillId === bill.id ? (
+                                                                        <span className="inline-flex items-center gap-1.5 p-1 bg-red-50 border border-red-200 rounded-lg text-xs align-middle" onClick={e => e.stopPropagation()}>
+                                                                            <span className="text-red-700 font-semibold text-[11px]">Delete?</span>
+                                                                            <button
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    handleDeleteBill(bill.id);
+                                                                                }}
+                                                                                disabled={isDeletingBill}
+                                                                                className="px-2 py-0.5 text-[10px] font-bold bg-red-600 text-white hover:bg-red-700 rounded transition-colors disabled:opacity-50 cursor-pointer"
+                                                                            >
+                                                                                {isDeletingBill ? <Loader2 className="w-3 h-3 animate-spin inline" /> : 'Yes'}
+                                                                            </button>
+                                                                            <button
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    setDeletingBillId(null);
+                                                                                }}
+                                                                                className="px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-200 rounded transition-colors cursor-pointer"
+                                                                            >
+                                                                                Cancel
+                                                                            </button>
+                                                                        </span>
+                                                                    ) : (
+                                                                        <button
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation();
+                                                                                setDeletingBillId(bill.id);
+                                                                            }}
+                                                                            className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:text-red-700 hover:bg-red-50 border border-red-200 px-2 py-1 rounded-md transition-colors shadow-2xs cursor-pointer"
+                                                                            title="Delete this invoice log before collection"
+                                                                        >
+                                                                            <Trash2 className="w-3.5 h-3.5" /> Delete
+                                                                        </button>
+                                                                    )
                                                                 )}
                                                                 {pdfUrl && (
                                                                     <>

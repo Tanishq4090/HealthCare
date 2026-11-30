@@ -1363,6 +1363,16 @@ export interface RecordServiceInvoiceParams {
     type?: 'recurring' | 'final';
 }
 
+export async function deleteServiceBill(billId: string): Promise<boolean> {
+    const { error } = await supabase
+        .from('service_bills')
+        .delete()
+        .eq('id', billId);
+
+    if (error) throw new Error(`Failed to delete invoice: ${error.message}`);
+    return true;
+}
+
 export async function recordServiceInvoice(params: RecordServiceInvoiceParams): Promise<ServiceBill | null> {
     try {
         let validServiceId = params.serviceId;
