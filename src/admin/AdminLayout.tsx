@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, Outlet, useLocation, useNavigate, Navigate } from 'react-router-dom';
-import { LayoutDashboard, Users, UserCog, CalendarDays, Clock, FileText, Wallet, Banknote, UserPlus, LogOut, Bell, Search, Landmark, Settings, CreditCard, Menu, X, Loader2, ShieldAlert, AlertCircle, AlertTriangle, History, ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { LayoutDashboard, Users, UserCog, CalendarDays, Clock, FileText, Wallet, Banknote, UserPlus, LogOut, Bell, Search, Landmark, Settings, CreditCard, Menu, X, Loader2, ShieldAlert, AlertCircle, AlertTriangle, History, ChevronLeft, ChevronRight } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth, type AccessModule } from '../contexts/AuthContext';
 import { maskPhoneNumber } from '../utils/phoneMask';
@@ -866,44 +866,26 @@ export default function AdminLayout() {
                 </button>
 
                 {/* Logo */}
-                <div className={`h-20 flex items-center ${isSidebarCollapsed ? 'justify-center px-2' : 'justify-between px-5'} border-b border-slate-100 shrink-0`}>
+                <div className={`h-20 flex items-center ${isSidebarCollapsed ? 'justify-center px-2' : 'px-6'} border-b border-slate-100 shrink-0`}>
                     {!isSidebarCollapsed ? (
-                        <>
-                            <Link to="/admin" className="flex flex-col items-start justify-center gap-1 group min-w-0" title="Dashboard">
-                                <img 
-                                    src="/99care-logo.png"
-                                    alt="99Care Logo" 
-                                    className="h-9 w-auto max-w-[155px] object-contain transition-transform group-hover:scale-[1.02]"
-                                />
-                                <span className="text-[10px] text-slate-400 font-bold tracking-widest uppercase leading-tight pl-0.5">
-                                    OPERATIONS OS
-                                </span>
-                            </Link>
-                            <button 
-                                onClick={toggleSidebar}
-                                title="Collapse side menu"
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
-                            >
-                                <ChevronLeft className="w-4 h-4" />
-                            </button>
-                        </>
+                        <Link to="/admin" className="flex flex-col items-start justify-center gap-1 group" title="Dashboard">
+                            <img 
+                                src="/99care-logo.png"
+                                alt="99Care Logo" 
+                                className="h-9 w-auto max-w-[170px] object-contain transition-transform group-hover:scale-[1.02]"
+                            />
+                            <span className="text-[10px] text-slate-400 font-bold tracking-widest uppercase leading-tight pl-0.5">
+                                OPERATIONS OS
+                            </span>
+                        </Link>
                     ) : (
-                        <div className="flex flex-col items-center justify-center gap-1">
-                            <Link to="/admin" className="flex items-center justify-center p-1 group" title="99Care Operations OS - Dashboard">
-                                <img 
-                                    src="/99care-favicon.png"
-                                    alt="99Care" 
-                                    className="w-7 h-7 object-contain transition-transform group-hover:scale-110"
-                                />
-                            </Link>
-                            <button 
-                                onClick={toggleSidebar}
-                                title="Expand side menu"
-                                className="p-1 rounded-md text-slate-400 hover:text-primary hover:bg-slate-100 transition-colors"
-                            >
-                                <ChevronRight className="w-3.5 h-3.5" />
-                            </button>
-                        </div>
+                        <Link to="/admin" className="flex items-center justify-center p-1 group" title="99Care Operations OS - Dashboard">
+                            <img 
+                                src="/99care-favicon.png"
+                                alt="99Care" 
+                                className="w-8 h-8 object-contain transition-transform group-hover:scale-110"
+                            />
+                        </Link>
                     )}
                 </div>
 
@@ -1228,16 +1210,6 @@ export default function AdminLayout() {
                             </div>
                         </div>
                     )}
-
-                    {/* Desktop Sidebar Collapse Toggle */}
-                    <button 
-                        onClick={toggleSidebar}
-                        className="hidden lg:flex items-center justify-center p-2 text-slate-500 hover:text-primary hover:bg-slate-100 rounded-lg transition-colors mr-3 shrink-0"
-                        title={isSidebarCollapsed ? "Expand side menu" : "Collapse side menu to increase screen size"}
-                        aria-label={isSidebarCollapsed ? "Expand side menu" : "Collapse side menu"}
-                    >
-                        {isSidebarCollapsed ? <PanelLeftOpen className="w-5 h-5" /> : <PanelLeftClose className="w-5 h-5" />}
-                    </button>
 
                     {/* Global Search */}
                     <div ref={searchRef} className="hidden sm:flex flex-1 max-w-lg mx-auto lg:mx-0 relative z-40">
