@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, Outlet, useLocation, useNavigate, Navigate } from 'react-router-dom';
-import { LayoutDashboard, Users, UserCog, CalendarDays, Clock, FileText, Wallet, Banknote, UserPlus, LogOut, Bell, Search, Landmark, Settings, CreditCard, Menu, X, Loader2, ShieldAlert, AlertCircle, AlertTriangle, History } from 'lucide-react';
+import { LayoutDashboard, Users, UserCog, CalendarDays, Clock, FileText, Wallet, Banknote, UserPlus, LogOut, Bell, Search, Landmark, Settings, CreditCard, Menu, X, Loader2, ShieldAlert, AlertCircle, AlertTriangle, History, ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth, type AccessModule } from '../contexts/AuthContext';
 import { maskPhoneNumber } from '../utils/phoneMask';
@@ -188,6 +188,24 @@ export default function AdminLayout() {
     const location = useLocation();
     const navigate = useNavigate();
     const { user, logout, hasAccess, canViewPhoneNumbers } = useAuth();
+    const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+        try {
+            return localStorage.getItem('admin_sidebar_collapsed') === 'true';
+        } catch {
+            return false;
+        }
+    });
+
+    const toggleSidebar = () => {
+        setIsSidebarCollapsed(prev => {
+            const next = !prev;
+            try {
+                localStorage.setItem('admin_sidebar_collapsed', String(next));
+            } catch {}
+            return next;
+        });
+    };
+
     const [isGlobalNotificationsOpen, setIsGlobalNotificationsOpen] = useState(false);
     const [notificationFilter, setNotificationFilter] = useState<'all' | 'urgent'>('all');
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -832,29 +850,74 @@ export default function AdminLayout() {
     return (
         <div className="h-screen w-full bg-slate-50 flex overflow-hidden">
             {/* Sidebar */}
-            <aside className="w-64 bg-white border-r border-slate-200 flex flex-col hidden lg:flex h-screen shrink-0 select-none">
+            <aside className={`${isSidebarCollapsed ? 'w-[72px]' : 'w-64'} bg-white border-r border-slate-200 flex flex-col hidden lg:flex h-screen shrink-0 select-none relative transition-[width] duration-300 ease-in-out`}>
+                {/* Floating Arrow Toggle Button on the border */}
+                <button
+                    onClick={toggleSidebar}
+                    className="absolute -right-3 top-20 z-30 w-6 h-6 bg-white border border-slate-200 rounded-full shadow-xs hover:shadow-md flex items-center justify-center text-slate-500 hover:text-primary hover:border-primary transition-all duration-200 cursor-pointer focus:outline-none"
+                    title={isSidebarCollapsed ? "Expand side menu" : "Collapse side menu to increase screen size"}
+                    aria-label={isSidebarCollapsed ? "Expand side menu" : "Collapse side menu"}
+                >
+                    {isSidebarCollapsed ? (
+                        <ChevronRight className="w-3.5 h-3.5" />
+                    ) : (
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                    )}
+                </button>
+
                 {/* Logo */}
-                <div className="h-20 flex items-center px-6 border-b border-slate-100 shrink-0">
-                    <Link to="/admin" className="flex flex-col items-start justify-center gap-1 group" title="Dashboard">
-                        <img 
-                            src="/99care-logo.png"
-                            alt="99Care Logo" 
-                            className="h-9 w-auto max-w-[170px] object-contain transition-transform group-hover:scale-[1.02]"
-                        />
-                        <span className="text-[10px] text-slate-400 font-bold tracking-widest uppercase leading-tight pl-0.5">
-                            OPERATIONS OS
-                        </span>
-                    </Link>
+                <div className={`h-20 flex items-center ${isSidebarCollapsed ? 'justify-center px-2' : 'justify-between px-5'} border-b border-slate-100 shrink-0`}>
+                    {!isSidebarCollapsed ? (
+                        <>
+                            <Link to="/admin" className="flex flex-col items-start justify-center gap-1 group min-w-0" title="Dashboard">
+                                <img 
+                                    src="/99care-logo.png"
+                                    alt="99Care Logo" 
+                                    className="h-9 w-auto max-w-[155px] object-contain transition-transform group-hover:scale-[1.02]"
+                                />
+                                <span className="text-[10px] text-slate-400 font-bold tracking-widest uppercase leading-tight pl-0.5">
+                                    OPERATIONS OS
+                                </span>
+                            </Link>
+                            <button 
+                                onClick={toggleSidebar}
+                                title="Collapse side menu"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
+                            >
+                                <ChevronLeft className="w-4 h-4" />
+                            </button>
+                        </>
+                    ) : (
+                        <div className="flex flex-col items-center justify-center gap-1">
+                            <Link to="/admin" className="flex items-center justify-center p-1 group" title="99Care Operations OS - Dashboard">
+                                <img 
+                                    src="/99care-favicon.png"
+                                    alt="99Care" 
+                                    className="w-7 h-7 object-contain transition-transform group-hover:scale-110"
+                                />
+                            </Link>
+                            <button 
+                                onClick={toggleSidebar}
+                                title="Expand side menu"
+                                className="p-1 rounded-md text-slate-400 hover:text-primary hover:bg-slate-100 transition-colors"
+                            >
+                                <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+                    )}
                 </div>
 
                 {/* Navigation */}
-                <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto min-h-0">
+                <nav className={`flex-1 ${isSidebarCollapsed ? 'px-2' : 'px-3'} py-4 space-y-4 overflow-y-auto min-h-0`}>
                     {filteredSections.map((section, idx) => (
                         <div key={section.title || idx} className="space-y-1">
-                            {section.title && (
+                            {section.title && !isSidebarCollapsed && (
                                 <div className="px-3 pb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
                                     {section.title}
                                 </div>
+                            )}
+                            {section.title && isSidebarCollapsed && (
+                                <div className="h-px bg-slate-100 my-2 mx-1" title={section.title} />
                             )}
                             <div className="space-y-0.5">
                                 {section.items.map((item) => {
@@ -863,15 +926,21 @@ export default function AdminLayout() {
                                         <Link
                                             key={item.name}
                                             to={item.href}
-                                            className={`flex items-center justify-between px-3 py-2 rounded-lg font-medium text-xs sm:text-sm transition-all ${active
+                                            title={item.name}
+                                            className={`flex items-center ${isSidebarCollapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2'} rounded-lg font-medium text-xs sm:text-sm transition-all group relative ${active
                                                 ? 'bg-primary/10 text-primary font-bold shadow-xs'
                                                 : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                                                 }`}
                                         >
-                                            <div className="flex items-center gap-2.5">
-                                                <item.icon className={`w-4 h-4 shrink-0 ${active ? 'text-primary' : 'text-slate-400'}`} />
-                                                <span className="truncate">{item.name}</span>
+                                            <div className={`flex items-center ${isSidebarCollapsed ? 'justify-center' : 'gap-2.5'}`}>
+                                                <item.icon className={`w-4 h-4 shrink-0 ${active ? 'text-primary' : 'text-slate-400 group-hover:text-slate-700'}`} />
+                                                {!isSidebarCollapsed && <span className="truncate">{item.name}</span>}
                                             </div>
+                                            {isSidebarCollapsed && (
+                                                <div className="absolute left-full ml-2 px-2.5 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-md shadow-xl whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
+                                                    {item.name}
+                                                </div>
+                                            )}
                                         </Link>
                                     );
                                 })}
@@ -882,45 +951,84 @@ export default function AdminLayout() {
 
                 {/* Settings & Audit Links for Admins */}
                 {user?.role === 'admin' && (
-                    <div className="px-4 pb-2 shrink-0 space-y-1">
+                    <div className={`${isSidebarCollapsed ? 'px-2' : 'px-4'} pb-2 shrink-0 space-y-1`}>
                         <Link
                             to="/admin/settings"
-                            className={`flex items-center gap-3 px-3 py-2.5 rounded-lg font-medium transition-colors ${location.pathname === '/admin/settings' && !location.search.includes('tab=audit')
+                            title="Access Control"
+                            className={`flex items-center ${isSidebarCollapsed ? 'justify-center p-2.5' : 'gap-3 px-3 py-2.5'} rounded-lg font-medium transition-colors group relative ${location.pathname === '/admin/settings' && !location.search.includes('tab=audit')
                                     ? 'bg-primary/10 text-primary'
                                     : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                                 }`}
                         >
-                            <Settings className={`w-5 h-5 ${location.pathname === '/admin/settings' && !location.search.includes('tab=audit') ? 'text-primary' : 'text-slate-400'}`} />
-                            Access Control
+                            <Settings className={`w-5 h-5 shrink-0 ${location.pathname === '/admin/settings' && !location.search.includes('tab=audit') ? 'text-primary' : 'text-slate-400 group-hover:text-slate-700'}`} />
+                            {!isSidebarCollapsed && <span>Access Control</span>}
+                            {isSidebarCollapsed && (
+                                <div className="absolute left-full ml-2 px-2.5 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-md shadow-xl whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
+                                    Access Control
+                                </div>
+                            )}
                         </Link>
                         <Link
                             to="/admin/settings?tab=audit"
-                            className={`flex items-center gap-3 px-3 py-2.5 rounded-lg font-medium transition-colors ${location.pathname === '/admin/settings' && location.search.includes('tab=audit')
+                            title="Audit & Access Log"
+                            className={`flex items-center ${isSidebarCollapsed ? 'justify-center p-2.5' : 'gap-3 px-3 py-2.5'} rounded-lg font-medium transition-colors group relative ${location.pathname === '/admin/settings' && location.search.includes('tab=audit')
                                     ? 'bg-primary/10 text-primary'
                                     : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                                 }`}
                         >
-                            <History className={`w-5 h-5 ${location.pathname === '/admin/settings' && location.search.includes('tab=audit') ? 'text-primary' : 'text-slate-400'}`} />
-                            Audit & Access Log
+                            <History className={`w-5 h-5 shrink-0 ${location.pathname === '/admin/settings' && location.search.includes('tab=audit') ? 'text-primary' : 'text-slate-400 group-hover:text-slate-700'}`} />
+                            {!isSidebarCollapsed && <span>Audit & Access Log</span>}
+                            {isSidebarCollapsed && (
+                                <div className="absolute left-full ml-2 px-2.5 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-md shadow-xl whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
+                                    Audit & Access Log
+                                </div>
+                            )}
                         </Link>
                     </div>
                 )}
 
                 {/* User Info & Logout */}
-                <div className="p-4 border-t border-slate-100 shrink-0 mt-auto bg-white">
-                    <div className="flex items-center gap-3 px-3 py-2 mb-2">
-                        <div className="w-9 h-9 rounded-full bg-slate-200 flex items-center justify-center shrink-0">
-                            <span className="font-semibold text-slate-600 text-sm">{user?.avatar || 'U'}</span>
+                <div className={`${isSidebarCollapsed ? 'p-2' : 'p-4'} border-t border-slate-100 shrink-0 mt-auto bg-white`}>
+                    {!isSidebarCollapsed ? (
+                        <>
+                            <div className="flex items-center gap-3 px-3 py-2 mb-2">
+                                <div className="w-9 h-9 rounded-full bg-slate-200 flex items-center justify-center shrink-0">
+                                    <span className="font-semibold text-slate-600 text-sm">{user?.avatar || 'U'}</span>
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <p className="text-sm font-semibold text-slate-900 truncate">{user?.name || 'User'}</p>
+                                    <p className="text-xs text-slate-500 truncate capitalize">{user?.role?.replace('_', ' ') || 'Guest'}</p>
+                                </div>
+                            </div>
+                            <button onClick={handleLogout} className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-600 transition-colors font-medium">
+                                <LogOut className="w-5 h-5" />
+                                Sign Out
+                            </button>
+                        </>
+                    ) : (
+                        <div className="flex flex-col items-center gap-2 py-1">
+                            <div 
+                                className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center shrink-0 cursor-default group relative"
+                                title={`${user?.name || 'User'} (${user?.role?.replace('_', ' ') || 'Guest'})`}
+                            >
+                                <span className="font-semibold text-slate-600 text-xs">{user?.avatar || 'U'}</span>
+                                <div className="absolute left-full ml-2 px-2.5 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-md shadow-xl whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
+                                    <p className="font-bold">{user?.name || 'User'}</p>
+                                    <p className="text-[10px] text-slate-300 capitalize">{user?.role?.replace('_', ' ') || 'Guest'}</p>
+                                </div>
+                            </div>
+                            <button 
+                                onClick={handleLogout} 
+                                className="p-2 rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors group relative"
+                                title="Sign Out"
+                            >
+                                <LogOut className="w-5 h-5" />
+                                <div className="absolute left-full ml-2 px-2.5 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-md shadow-xl whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
+                                    Sign Out
+                                </div>
+                            </button>
                         </div>
-                        <div className="flex-1 min-w-0">
-                            <p className="text-sm font-semibold text-slate-900 truncate">{user?.name || 'User'}</p>
-                            <p className="text-xs text-slate-500 truncate capitalize">{user?.role?.replace('_', ' ') || 'Guest'}</p>
-                        </div>
-                    </div>
-                    <button onClick={handleLogout} className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-slate-600 hover:bg-red-50 hover:text-red-600 transition-colors font-medium">
-                        <LogOut className="w-5 h-5" />
-                        Sign Out
-                    </button>
+                    )}
                 </div>
             </aside>
 
@@ -1120,6 +1228,16 @@ export default function AdminLayout() {
                             </div>
                         </div>
                     )}
+
+                    {/* Desktop Sidebar Collapse Toggle */}
+                    <button 
+                        onClick={toggleSidebar}
+                        className="hidden lg:flex items-center justify-center p-2 text-slate-500 hover:text-primary hover:bg-slate-100 rounded-lg transition-colors mr-3 shrink-0"
+                        title={isSidebarCollapsed ? "Expand side menu" : "Collapse side menu to increase screen size"}
+                        aria-label={isSidebarCollapsed ? "Expand side menu" : "Collapse side menu"}
+                    >
+                        {isSidebarCollapsed ? <PanelLeftOpen className="w-5 h-5" /> : <PanelLeftClose className="w-5 h-5" />}
+                    </button>
 
                     {/* Global Search */}
                     <div ref={searchRef} className="hidden sm:flex flex-1 max-w-lg mx-auto lg:mx-0 relative z-40">
