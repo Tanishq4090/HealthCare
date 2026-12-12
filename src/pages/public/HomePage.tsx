@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ShieldCheck, Clock, UserCheck, HeartHandshake, CheckCircle2, ChevronRight, Star } from 'lucide-react';
+import { ShieldCheck, Clock, UserCheck, HeartHandshake, CheckCircle2, ChevronRight, Star, MapPin } from 'lucide-react';
 import { motion, useScroll, useTransform } from 'framer-motion';
 import { useCountUp } from '@/hooks/useCountUp';
 import { AnimateOnScroll } from '@/components/AnimateOnScroll';
@@ -7,6 +7,7 @@ import { staggerContainer, staggerItem, fadeUp } from '@/lib/animations';
 import { PageTransition } from '@/components/PageTransition';
 import { GradientButton } from '@/components/ui/gradient-button';
 import { services } from '@/data/services';
+import { SERVICE_LOCATIONS, SERVICE_CITY_SUMMARY, SERVICE_AREA_SCHEMA } from '@/data/locations';
 import { SEOMeta } from '@/components/SEOMeta';
 import { BrandEmblem } from '@/components/ui/BrandEmblem';
 
@@ -45,8 +46,8 @@ export default function HomePage() {
   return (
     <PageTransition>
       <SEOMeta
-        title="Premier Home Healthcare Services | 99 Care"
-        description="99 Care provides trusted home healthcare services, including professional nursing care, patient care, elderly care and personalized medical support at home."
+        title="Premier Home Healthcare Services in Surat, Vadodara, Anand, Vapi & Valsad | 99 Care"
+        description={`99 Care provides trusted home healthcare services across ${SERVICE_CITY_SUMMARY}, including professional nursing care, patient care, elderly care, and personalized medical support at home.`}
         canonical="https://99care.org"
         jsonLd={{
           "@context": "https://schema.org",
@@ -56,17 +57,18 @@ export default function HomePage() {
           "url": "https://99care.org",
           "logo": "https://99care.org/99care-logo.png",
           "image": "https://99care.org/99care-logo.png",
-          "description": "Professional home healthcare services. Wound care, nursing at home, injection services, maternity care, newborn care, and elderly caretaker services available 24/7.",
+          "description": `Professional home healthcare services across ${SERVICE_CITY_SUMMARY}. Wound care, nursing at home, injection services, maternity care, newborn care, and elderly caretaker services available 24/7.`,
           "telephone": "+919016116564",
           "email": "99careforyou@gmail.com",
           "address": {
             "@type": "PostalAddress",
             "streetAddress": "104, Fortune Mall, Nr. Galaxy Circle, Pal gam",
-            "addressLocality": "Adajan",
+            "addressLocality": "Adajan, Surat",
             "addressRegion": "Gujarat",
             "postalCode": "395009",
             "addressCountry": "IN"
           },
+          "areaServed": SERVICE_AREA_SCHEMA,
           "geo": {
             "@type": "GeoCoordinates",
             "latitude": "21.1702",
@@ -134,10 +136,30 @@ export default function HomePage() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1], delay: 0.35 }}
-            className="text-lg md:text-xl text-gray-500 dark:text-gray-400 font-light max-w-2xl mb-12"
+            className="text-lg md:text-xl text-gray-500 dark:text-gray-400 font-light max-w-2xl mb-6"
           >
             Professional, verified caretakers and medical staff available 24/7 — right at your doorstep.
           </motion.p>
+
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1], delay: 0.4 }}
+            className="flex items-center justify-center flex-wrap gap-2 mb-10 text-xs font-semibold text-gray-600 dark:text-gray-300"
+          >
+            <span className="inline-flex items-center gap-1 text-brand-blue font-bold uppercase tracking-wider mr-1">
+              <MapPin className="w-3.5 h-3.5" /> Serving:
+            </span>
+            {SERVICE_LOCATIONS.map((loc) => (
+              <Link
+                key={loc.name}
+                to={`/appointment?city=${encodeURIComponent(loc.selectValue)}`}
+                className="px-3 py-1 rounded-full bg-slate-100/90 dark:bg-slate-900 border border-gray-200/80 dark:border-slate-800 hover:border-brand-blue/50 hover:text-brand-blue transition-colors"
+              >
+                {loc.name}
+              </Link>
+            ))}
+          </motion.div>
           
           <motion.div 
             initial={{ opacity: 0, scale: 0.9 }}
@@ -409,6 +431,71 @@ export default function HomePage() {
                 <p className="text-gray-500 dark:text-gray-400 text-sm leading-relaxed">We believe quality healthcare should be accessible. Our transparent pricing structure ensures premium service without hidden costs.</p>
               </div>
             </motion.div>
+          </motion.div>
+        </div>
+      </section>
+
+      {/* SECTION 5B — EXPANDED SERVICE LOCATIONS */}
+      <section id="locations" className="py-24 bg-slate-50/70 dark:bg-slate-900/40 border-t border-gray-100 dark:border-slate-800">
+        <div className="container mx-auto px-6 max-w-7xl">
+          <div className="text-center mb-16 max-w-3xl mx-auto">
+            <AnimateOnScroll variants={{ hidden: { opacity: 0 }, visible: { opacity: 1, transition: { duration: 0.5 } } }}>
+              <span className="text-brand-blue text-xs font-bold uppercase tracking-[0.15em] mb-4 inline-flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5" /> Growing Across Gujarat
+              </span>
+            </AnimateOnScroll>
+            <AnimateOnScroll variants={fadeUp} delay={0.1}>
+              <h2 className="text-3xl md:text-4xl font-bold text-gray-900 dark:text-white mb-4 tracking-tight">
+                Cities We Serve
+              </h2>
+            </AnimateOnScroll>
+            <AnimateOnScroll variants={fadeUp} delay={0.2}>
+              <p className="text-lg text-gray-500 dark:text-gray-400 font-light">
+                We have expanded our verified home nursing, patient care, elderly care, and japa/baby care services across <strong className="font-semibold text-gray-700 dark:text-gray-200">{SERVICE_CITY_SUMMARY}</strong>.
+              </p>
+            </AnimateOnScroll>
+          </div>
+
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true, margin: '-80px' }}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"
+          >
+            {SERVICE_LOCATIONS.map((loc) => (
+              <motion.div key={loc.name} variants={staggerItem}>
+                <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-gray-200/80 dark:border-slate-800 shadow-sm hover:shadow-lg hover:border-brand-blue/40 transition-all h-full flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-brand-blue/10 text-brand-blue flex items-center justify-center shrink-0">
+                          <MapPin className="w-4 h-4" />
+                        </div>
+                        <h3 className="text-lg font-bold text-gray-900 dark:text-white">{loc.name}</h3>
+                      </div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950/50 text-brand-blue border border-brand-blue/20 shrink-0">
+                        {loc.badge}
+                      </span>
+                    </div>
+                    <p className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed mb-3">
+                      {loc.description}
+                    </p>
+                    <p className="text-xs text-gray-400 dark:text-gray-500 leading-relaxed">
+                      <span className="font-semibold text-gray-600 dark:text-gray-400">Key Areas:</span> {loc.highlights}
+                    </p>
+                  </div>
+                  <div className="pt-4 mt-4 border-t border-gray-100 dark:border-slate-800">
+                    <Link
+                      to={`/appointment?city=${encodeURIComponent(loc.selectValue)}`}
+                      className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-blue hover:gap-2.5 transition-all"
+                    >
+                      Book Care in {loc.name} <ChevronRight className="w-4 h-4" />
+                    </Link>
+                  </div>
+                </div>
+              </motion.div>
+            ))}
           </motion.div>
         </div>
       </section>

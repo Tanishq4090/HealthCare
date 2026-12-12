@@ -16,6 +16,7 @@ import { SEOMeta } from '@/components/SEOMeta';
 import { GoogleMap } from '@/components/GoogleMap';
 import { GradientButton } from '@/components/ui/gradient-button';
 import { trackFormSubmission } from '@/utils/analytics';
+import { SERVICE_LOCATIONS, SERVICE_CITY_SUMMARY, SERVICE_AREA_SCHEMA } from '@/data/locations';
 
 const contactSchema = z.object({
   fullName: z.string().min(2, "Name must be at least 2 characters long"),
@@ -127,14 +128,14 @@ export default function ContactPage() {
   return (
     <PageTransition>
       <SEOMeta
-        title="Contact 99 Care | Home Healthcare Services — +91 9016 116 564"
-        description="Contact 99 Care for home nursing, caretaker, and healthcare services. Call, WhatsApp, or fill out the form. We respond within 2 hours."
+        title={`Contact 99 Care | Home Healthcare in ${SERVICE_CITY_SUMMARY} — +91 9016 116 564`}
+        description={`Contact 99 Care for home nursing, caretaker, and healthcare services across ${SERVICE_CITY_SUMMARY}. Call, WhatsApp, or fill out the form. We respond within 2 hours.`}
         canonical="https://99care.org/contact"
         jsonLd={{
           "@context": "https://schema.org",
           "@type": "ContactPage",
           "name": "Contact 99 Care",
-          "description": "Contact 99 Care for home nursing, caretaker, and healthcare services. Call +91 9016 116 564.",
+          "description": `Contact 99 Care for home nursing, caretaker, and healthcare services in ${SERVICE_CITY_SUMMARY}. Call +91 9016 116 564.`,
           "mainEntity": {
             "@type": ["LocalBusiness", "MedicalBusiness"],
             "name": "99 Care — Home Healthcare Services",
@@ -143,11 +144,12 @@ export default function ContactPage() {
             "address": {
               "@type": "PostalAddress",
               "streetAddress": "104, Fortune Mall, Nr. Galaxy Circle, Pal gam",
-              "addressLocality": "Adajan",
+              "addressLocality": "Adajan, Surat",
               "addressRegion": "Gujarat",
               "postalCode": "395009",
               "addressCountry": "IN"
-            }
+            },
+            "areaServed": SERVICE_AREA_SCHEMA
           }
         }}
       />
@@ -333,8 +335,24 @@ export default function ContactPage() {
                         <p className="text-sm leading-relaxed">
                           <strong className="text-gray-900 dark:text-white block mb-0.5">Head Office Address:</strong>
                           104, Fortune Mall, Nr. Galaxy Circle, Pal Gam,<br/>
-                          Adajan, Gujarat – 395009
+                          Adajan, Surat, Gujarat – 395009
                         </p>
+                      </div>
+
+                      <div className="p-3.5 rounded-2xl bg-teal-50/60 dark:bg-teal-950/30 border border-teal-200/60 dark:border-teal-800/50">
+                        <strong className="text-xs font-bold text-brand-blue uppercase tracking-wider block mb-2">
+                          Active Home Care Locations
+                        </strong>
+                        <div className="flex flex-wrap gap-1.5">
+                          {SERVICE_LOCATIONS.map((loc) => (
+                            <span
+                              key={loc.name}
+                              className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-white dark:bg-slate-900 text-gray-800 dark:text-gray-200 border border-teal-200/70 dark:border-slate-700"
+                            >
+                              {loc.name}
+                            </span>
+                          ))}
+                        </div>
                       </div>
 
                       <a href="tel:+919016116564" className="flex items-center gap-4 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-gray-100 dark:border-slate-800 hover:border-brand-blue/30 transition-colors group">

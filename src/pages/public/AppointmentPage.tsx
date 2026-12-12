@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { toast } from 'sonner';
@@ -21,6 +21,7 @@ import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@/
 import { SEOMeta } from '@/components/SEOMeta';
 import { cn } from '@/lib/utils';
 import { APPOINTMENT_SERVICES } from '@/data/services';
+import { APPOINTMENT_CITY_OPTIONS, SERVICE_CITY_SUMMARY } from '@/data/locations';
 import { supabase } from '@/lib/supabase';
 import { trackAppointmentBooking } from '@/utils/analytics';
 
@@ -44,6 +45,10 @@ export default function AppointmentPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [isSchedulerOpen, setIsSchedulerOpen] = useState(false);
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const initialCityParam = searchParams.get('city') || '';
+  const initialCity = APPOINTMENT_CITY_OPTIONS.includes(initialCityParam) ? initialCityParam : '';
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -52,11 +57,18 @@ export default function AppointmentPage() {
       phone: '',
       email: '',
       serviceId: '',
-      city: '',
+      city: initialCity,
       location: '',
       notes: '',
     },
   });
+
+  useEffect(() => {
+    const cParam = searchParams.get('city');
+    if (cParam && APPOINTMENT_CITY_OPTIONS.includes(cParam)) {
+      form.setValue('city', cParam);
+    }
+  }, [searchParams, form]);
 
   async function onSubmit(data: FormValues) {
     try {
@@ -158,8 +170,8 @@ export default function AppointmentPage() {
   return (
     <PageTransition>
       <SEOMeta
-        title="Book Home Healthcare Appointment | 99 Care"
-        description="Book a professional nurse, caretaker or home healthcare service. Fill in your details and our team will confirm within 2 hours. Available 24/7."
+        title={`Book Home Healthcare Appointment | ${SERVICE_CITY_SUMMARY} | 99 Care`}
+        description={`Book a professional nurse, caretaker or home healthcare service in ${SERVICE_CITY_SUMMARY}. Fill in your details and our team will confirm within 2 hours. Available 24/7.`}
         canonical="https://99care.org/appointment"
       />
       <div className="w-full bg-slate-50/60 dark:bg-slate-950 min-h-screen pb-32">
@@ -328,14 +340,14 @@ export default function AppointmentPage() {
                         render={({ field }) => (
                           <FormItem className="space-y-2">
                             <FormLabel className="text-sm font-semibold text-gray-900 dark:text-white ml-1">City <span className="text-red-500">*</span></FormLabel>
-                            <Select onValueChange={field.onChange} defaultValue={field.value}>
+                            <Select onValueChange={field.onChange} value={field.value}>
                               <FormControl>
                                 <SelectTrigger className="h-13 bg-slate-50/80 dark:bg-slate-800/80 border-gray-200/80 dark:border-slate-700 text-gray-900 dark:text-white focus:ring-brand-blue rounded-2xl">
                                   <SelectValue placeholder="Select city" />
                                 </SelectTrigger>
                               </FormControl>
                               <SelectContent className="bg-white dark:bg-slate-900 border-gray-200 dark:border-slate-800 rounded-2xl shadow-xl">
-                                {['Navsari', 'Bardoli', 'Bharuch', 'Valsad', 'Vapi', 'Ahmedabad', 'Vadodara', 'Mumbai', 'Other'].map((cityName) => (
+                                {APPOINTMENT_CITY_OPTIONS.map((cityName) => (
                                   <SelectItem key={cityName} value={cityName} className="text-gray-700 dark:text-gray-300 focus:bg-slate-50 dark:focus:bg-slate-800 rounded-xl my-1">{cityName}</SelectItem>
                                 ))}
                               </SelectContent>
@@ -352,7 +364,7 @@ export default function AppointmentPage() {
                           <FormItem className="space-y-2">
                             <FormLabel className="text-sm font-semibold text-gray-900 dark:text-white ml-1">Area / Street Address <span className="text-red-500">*</span></FormLabel>
                             <FormControl>
-                              <Input placeholder="E.g., Pal, Adajan, Vesu, Lunsikui..." className="h-13 bg-slate-50/80 dark:bg-slate-800/80 border-gray-200/80 dark:border-slate-700 text-gray-900 dark:text-white focus-visible:ring-brand-blue rounded-2xl" {...field} />
+                              <Input placeholder="E.g., Adajan (Surat), Alkapuri (Vadodara), Vidyanagar (Anand), Vapi, Valsad..." className="h-13 bg-slate-50/80 dark:bg-slate-800/80 border-gray-200/80 dark:border-slate-700 text-gray-900 dark:text-white focus-visible:ring-brand-blue rounded-2xl" {...field} />
                             </FormControl>
                             <FormMessage className="ml-1" />
                           </FormItem>
@@ -443,7 +455,11 @@ export default function AppointmentPage() {
                       </div>
                       <div className="flex items-center gap-2">
                         <ShieldCheck className="w-4 h-4 text-brand-blue flex-shrink-0" />
-                        <span><strong>Verified Caregivers:</strong> Background & medical checks complete.</span>
+                        <span><strong>Verified Caregivers:</strong> Background &amp; medical checks complete.</span>
+                      </div>
+                      <div className="flex items-start gap-2">
+                        <MapPin className="w-4 h-4 text-brand-blue flex-shrink-0 mt-0.5" />
+                        <span><strong>Active Cities:</strong> {SERVICE_CITY_SUMMARY}.</span>
                       </div>
                     </div>
 
@@ -469,7 +485,7 @@ export default function AppointmentPage() {
                 <Accordion type="single" collapsible className="space-y-4">
                   {[
                     { q: "Will I get the same nurse or caretaker each time?", a: "We always try to assign the same verified caretaker to ensure continuity of care. If unavoidable, we inform you in advance and ensure the replacement is fully briefed." },
-                    { q: "What city do you cover?", a: "We provide comprehensive home healthcare services across major cities and surrounding metropolitan regions. Please contact us directly to confirm availability in your specific neighborhood." },
+                    { q: "Which cities do you cover?", a: `We provide comprehensive home healthcare services across ${SERVICE_CITY_SUMMARY}, as well as nearby towns across South & Central Gujarat. Call +91 9016 116 564 to confirm availability in your neighborhood.` },
                     { q: "How soon can a caretaker arrive after booking?", a: "For same-day bookings we typically arrange a caretaker within 2–4 hours. Scheduled bookings are confirmed the evening before with a confirmation call." },
                     { q: "What qualifications do your nursing staff have?", a: "All nurses are GNM or ANM certified with minimum 2 years of clinical experience. Caretakers are background-verified and complete our in-house training program." },
                     { q: "Can I cancel or reschedule my appointment?", a: "Yes — call us at +91 9016 116 564 at least 4 hours before. WhatsApp us anytime for quick changes." },

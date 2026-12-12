@@ -9,6 +9,7 @@ import { fadeUp, staggerContainer, staggerItem } from '@/lib/animations';
 import { SEOMeta } from '@/components/SEOMeta';
 
 import { BrandEmblem } from '@/components/ui/BrandEmblem';
+import { SERVICE_LOCATIONS, SERVICE_CITY_SUMMARY } from '@/data/locations';
 
 export default function ServicesPage() {
   const nursingServices = services.filter(s => s.slug.includes('nursing') || s.slug.includes('wound') || s.slug.includes('injection') || s.slug.includes('respiratory'));
@@ -72,7 +73,7 @@ export default function ServicesPage() {
     <PageTransition>
       <SEOMeta
         title="Premier Home Care Services | 99 Care"
-        description="Browse all home healthcare services: nursing, wound care, injection at home, maternity care, newborn care, old age care, and caretaker services."
+        description={`Browse all home healthcare services available across ${SERVICE_CITY_SUMMARY}: nursing, wound care, injection at home, maternity care, newborn care, old age care, and caretaker services.`}
         canonical="https://99care.org/services"
       />
       <div className="w-full bg-slate-50/60 dark:bg-slate-950 pb-32 min-h-screen">
@@ -92,9 +93,20 @@ export default function ServicesPage() {
               </h1>
             </AnimateOnScroll>
             <AnimateOnScroll variants={fadeUp} delay={0.2}>
-              <p className="text-lg sm:text-xl text-gray-600 dark:text-gray-300 font-light max-w-2xl mx-auto leading-relaxed">
-                Comprehensive, verified, and compassionate healthcare delivered directly to your doorstep.
+              <p className="text-lg sm:text-xl text-gray-600 dark:text-gray-300 font-light max-w-2xl mx-auto leading-relaxed mb-6">
+                Comprehensive, verified, and compassionate healthcare delivered directly to your doorstep across <strong className="font-semibold text-gray-800 dark:text-gray-100">{SERVICE_CITY_SUMMARY}</strong>.
               </p>
+              <div className="flex items-center justify-center flex-wrap gap-2">
+                {SERVICE_LOCATIONS.map((loc) => (
+                  <Link
+                    key={loc.name}
+                    to={`/appointment?city=${encodeURIComponent(loc.selectValue)}`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white dark:bg-slate-900 border border-gray-200/80 dark:border-slate-800 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:border-brand-blue hover:text-brand-blue transition-colors shadow-2xs"
+                  >
+                    <Icons.MapPin className="w-3 h-3 text-brand-blue" /> {loc.name}
+                  </Link>
+                ))}
+              </div>
             </AnimateOnScroll>
           </div>
         </section>

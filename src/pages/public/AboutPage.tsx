@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ChevronRight, CheckCircle2, HeartHandshake, Eye, HandHeart, ShieldCheck, Award, Star, Sparkles } from 'lucide-react';
+import { ChevronRight, CheckCircle2, HeartHandshake, Eye, HandHeart, ShieldCheck, Award, Star, MapPin } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { PageTransition } from '@/components/PageTransition';
 import { AnimateOnScroll } from '@/components/AnimateOnScroll';
@@ -7,13 +7,14 @@ import { fadeUp, slideLeft, slideRight, staggerContainer, staggerItem } from '@/
 import { GradientButton } from '@/components/ui/gradient-button';
 import { SEOMeta } from '@/components/SEOMeta';
 import { BrandEmblem } from '@/components/ui/BrandEmblem';
+import { SERVICE_LOCATIONS, SERVICE_CITY_SUMMARY } from '@/data/locations';
 
 export default function AboutPage() {
   return (
     <PageTransition>
       <SEOMeta
-        title="About 99 Care | Trusted Home Healthcare Services"
-        description="Learn about 99 Care's mission to bring verified, compassionate healthcare directly to your home. Meet our team and discover our commitment to quality care."
+        title={`About 99 Care | Home Healthcare Across ${SERVICE_CITY_SUMMARY}`}
+        description={`Learn about 99 Care's mission to bring verified, compassionate home healthcare across ${SERVICE_CITY_SUMMARY}. Meet our team and discover our commitment to quality care.`}
         canonical="https://99care.org/about"
       />
       <div className="w-full bg-slate-50/60 dark:bg-slate-950 min-h-screen pb-24">
@@ -124,10 +125,22 @@ export default function AboutPage() {
                   By expanding the business from basic caring to comprehensive medical support comprising nursing, wound care, post-surgical care, and specialized caretaker support, we have developed remarkably over the years. This growth stems from an approach toward excellence, wherein every care provider we recruit is meticulously evaluated and rigorously trained to render compassionate care.
                 </p>
                 
-                <h3 className="text-xl font-bold text-gray-900 dark:text-white pt-4 border-t border-gray-100 dark:border-slate-800">Bringing About Change</h3>
+                <h3 className="text-xl font-bold text-gray-900 dark:text-white pt-4 border-t border-gray-100 dark:border-slate-800">Serving Families Across {SERVICE_CITY_SUMMARY}</h3>
                 <p>
-                  With pride, <span className="font-bold text-brand-blue dark:text-teal-400">99 Care</span> serves as a reliable healthcare partner for multiple families today. Continuing into the future, we still hold tight to our core values, innovating and raising the bar for home health services across every community we serve.
+                  Headquartered in Surat and now actively operating across <strong className="font-semibold text-gray-900 dark:text-white">{SERVICE_CITY_SUMMARY}</strong>, <span className="font-bold text-brand-blue dark:text-teal-400">99 Care</span> serves as a reliable home healthcare partner for hundreds of families. Continuing into the future, we remain committed to raising the standard for home nursing and caretaker support across every city we serve.
                 </p>
+
+                <div className="flex flex-wrap gap-2 pt-2">
+                  {SERVICE_LOCATIONS.map((loc) => (
+                    <Link
+                      key={loc.name}
+                      to={`/appointment?city=${encodeURIComponent(loc.selectValue)}`}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-brand-blue/10 text-brand-blue dark:text-teal-400 hover:bg-brand-blue hover:text-white transition-colors"
+                    >
+                      <MapPin className="w-3.5 h-3.5" /> {loc.name}
+                    </Link>
+                  ))}
+                </div>
               </div>
             </div>
           </div>

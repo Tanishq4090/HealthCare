@@ -36,7 +36,7 @@ export default defineConfig(({ mode }) => {
       : {
           name: '99 Care — Home Healthcare Services',
           short_name: '99 Care',
-          description: 'Professional home healthcare services in Surat, Gujarat',
+          description: 'Professional home healthcare services in Surat, Vadodara (Baroda), Anand, Vapi & Valsad, Gujarat',
           theme_color: themeColor,
           background_color: '#ffffff',
           display: 'standalone',

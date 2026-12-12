@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { SERVICE_LOCATIONS, SERVICE_CITY_SUMMARY } from '@/data/locations';
 
 export default function Footer() {
   return (
@@ -16,9 +17,20 @@ export default function Footer() {
                 className="h-12 sm:h-14 w-auto object-contain" 
               />
             </div>
-            <p className="text-gray-400 text-sm leading-relaxed mb-8 pr-4">
-              Professional home healthcare, delivered with care. Serving families with compassion and medical excellence.
+            <p className="text-gray-400 text-sm leading-relaxed mb-4 pr-4">
+              Professional home healthcare, delivered with care. Serving families across <span className="text-gray-200 font-medium">{SERVICE_CITY_SUMMARY}</span> with compassion and medical excellence.
             </p>
+            <div className="flex flex-wrap gap-1.5 mb-8">
+              {SERVICE_LOCATIONS.map((loc) => (
+                <Link
+                  key={loc.name}
+                  to={`/appointment?city=${encodeURIComponent(loc.selectValue)}`}
+                  className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-gray-300 hover:bg-brand-blue hover:text-white hover:border-brand-blue transition-colors"
+                >
+                  {loc.name}
+                </Link>
+              ))}
+            </div>
             <div className="flex gap-4">
               {/* Facebook */}
               <a href="https://www.facebook.com/people/99-Care/61572902891369/" target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-gray-400 hover:bg-brand-blue hover:text-white hover:border-brand-blue transition-all">
@@ -81,7 +93,11 @@ export default function Footer() {
             <div className="flex flex-col gap-4 text-sm text-gray-400">
               <p>📞 +91 9016116564</p>
               <p>📧 99careforyou@gmail.com</p>
-              <p>📍 104, Fortune Mall, Galaxy Circle, Adajan</p>
+              <p>📍 104, Fortune Mall, Galaxy Circle, Adajan, Surat – 395009</p>
+              <p className="text-xs text-gray-400 leading-relaxed">
+                <strong className="text-gray-300 block mb-1">Service Cities:</strong>
+                {SERVICE_CITY_SUMMARY}
+              </p>
               <Link to="/appointment" className="text-[#1AA6A8] hover:text-white transition-colors font-semibold">Book Appointment →</Link>
             </div>
           </div>

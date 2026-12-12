@@ -7,6 +7,7 @@ import { AnimateOnScroll } from '@/components/AnimateOnScroll';
 import { fadeUp, slideLeft, slideRight, staggerContainer, staggerItem } from '@/lib/animations';
 import { GradientButton } from '@/components/ui/gradient-button';
 import { SEOMeta } from '@/components/SEOMeta';
+import { SERVICE_CITY_SUMMARY, SERVICE_AREA_SCHEMA } from '@/data/locations';
 
 export default function ServiceDetailPage() {
   const { slug } = useParams();
@@ -26,7 +27,7 @@ export default function ServiceDetailPage() {
     <PageTransition>
       <SEOMeta
         title={`${service.title} | 99 Care`}
-        description={service.shortDesc}
+        description={`${service.shortDesc} Available across ${SERVICE_CITY_SUMMARY}.`}
         canonical={`https://99care.org/services/${service.slug}`}
         ogImage={`https://99care.org${service.image}`}
         jsonLd={{
@@ -41,15 +42,12 @@ export default function ServiceDetailPage() {
             "url": "https://99care.org",
             "address": {
               "@type": "PostalAddress",
-              "addressLocality": "Adajan",
+              "addressLocality": "Adajan, Surat",
               "addressRegion": "Gujarat",
               "addressCountry": "IN"
             }
           },
-          "areaServed": {
-            "@type": "City",
-            "name": "India"
-          },
+          "areaServed": SERVICE_AREA_SCHEMA,
           "description": service.shortDesc,
           "image": `https://99care.org${service.image}`
         }}
