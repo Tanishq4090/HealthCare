@@ -10,7 +10,7 @@ import {
     RefreshCw, Clock, Bot, ArrowRight, Globe,
     Calendar, MapPin, Phone, MessageCircle
 } from 'lucide-react';
-import { computePayrollBalance } from '../utils/payrollDispatch';
+import { computePayrollBalance, fetchAllAttendanceLogs } from '../utils/payrollDispatch';
 
 type ActivityItem = {
     id: string;
@@ -175,7 +175,7 @@ export default function Dashboard() {
                 { data: payrolls },
                 { data: webBookingsData },
                 { data: assignmentsData },
-                { data: attendanceData },
+                attendanceData,
                 { data: servicesData },
             ] = await Promise.all([
                 supabase.from('crm_leads').select('id, name, pipeline_stage').is('deleted_at', null),
@@ -190,7 +190,7 @@ export default function Dashboard() {
                     .order('created_at', { ascending: false })
                     .limit(6),
                 supabase.from('worker_assignments').select('id, client_id, employee_id, assignment_status, start_date, end_date, hours_per_day, daily_rate_worker, clients(client_name)').neq('assignment_status', 'cancelled'),
-                supabase.from('attendance').select('worker_id, status, hours_worked, is_half_day, duty_date, assignment_id'),
+                fetchAllAttendanceLogs('worker_id, status, hours_worked, is_half_day, is_absent, duty_date, assignment_id'),
                 supabase.from('services').select('id, client_id, status, deposit_amount, deposit_status'),
             ]);
 

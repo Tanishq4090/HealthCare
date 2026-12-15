@@ -398,7 +398,39 @@ export function reconcilePendingAgainstPaidSlices(rows: any[]): {
     return { coveredPendingIds, trimmedPending };
 }
 
-function countWorkedDaysFromAttendance(logs: any[]): number {
+/**
+ * Fetch all attendance rows without Supabase's 1,000-row default truncation.
+ */
+export async function fetchAllAttendanceLogs(
+    columns = 'worker_id, status, hours_worked, is_half_day, is_absent, duty_date, assignment_id',
+): Promise<any[]> {
+    const PAGE_SIZE = 1000;
+    const allRows: any[] = [];
+    let from = 0;
+
+    while (true) {
+        const { data, error } = await supabase
+            .from('attendance')
+            .select(columns)
+            .order('duty_date', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, from + PAGE_SIZE - 1);
+
+        if (error) {
+            console.warn('Error fetching paginated attendance:', error);
+            break;
+        }
+        if (!data || data.length === 0) break;
+        allRows.push(...data);
+        if (data.length < PAGE_SIZE) break;
+        from += PAGE_SIZE;
+    }
+
+    return allRows;
+}
+
+/** Deduplicate logs by duty_date and compute total worked days (1.0 present, 0.5 half, 0 absent). */
+export function countWorkedDaysFromAttendance(logs: any[]): number {
     const byDate = new Map<string, any>();
     for (const log of logs || []) {
         const dateKey = normalizePayrollDate(log?.duty_date);
@@ -429,13 +461,35 @@ function formatSliceLabel(startISO: string, endISO: string): string {
 }
 
 /**
+ * Resolve assignment IDs belonging to the same worker + client scope as a payroll row,
+ * preventing attendance logs from a different client assignment leaking in.
+ */
+function resolveClientScopedAssignmentIds(row: any, assignments?: any[]): Set<string> {
+    const ids = new Set<string>();
+    if (row.assignment_id) ids.add(row.assignment_id);
+    if (!assignments || assignments.length === 0) return ids;
+
+    const rowClient = (row.client_name || row.client || '').trim().toLowerCase();
+    for (const a of assignments) {
+        if (row.worker_id && a.employee_id !== row.worker_id) continue;
+        const aClient = (a.clients?.client_name || a.clients?.name || '').trim().toLowerCase();
+        if (rowClient && aClient && rowClient === aClient) {
+            ids.add(a.id);
+        }
+    }
+    return ids;
+}
+
+/**
  * Reconcile pending payroll rows against paid slices in Supabase:
- * deletes fully covered pending rows and trims/recalculates partially covered ones.
+ * deletes fully covered pending rows (and zero-balance leftovers alongside paid slices)
+ * and trims/recalculates partially covered ones.
  */
 export async function syncCoveredPendingPayrolls(
     rows: any[],
     opts?: {
         attendanceLogs?: any[];
+        assignments?: any[];
         fallbackDailyRate?: number;
     },
 ): Promise<{
@@ -444,6 +498,22 @@ export async function syncCoveredPendingPayrolls(
     trimmedIds: string[];
 }> {
     const { coveredPendingIds, trimmedPending } = reconcilePendingAgainstPaidSlices(rows);
+
+    // Also clean up any unsettled 0-day / ₹0 pending row that already sits alongside paid slices
+    // (for example after a worker moved to another client with no payable days left here).
+    const trimmedIdSet = new Set(trimmedPending.map(t => t.row.id));
+    for (const r of rows || []) {
+        if (!r?.id || isSettledPayrollRecord(r) || coveredPendingIds.includes(r.id) || trimmedIdSet.has(r.id)) {
+            continue;
+        }
+        const paidIntervals = getMergedPaidIntervalsForScope(r, rows);
+        const days = Number(r.days_worked ?? r.days_counted ?? 0);
+        const total = Number(r.total_amount ?? 0);
+        const net = Number(r.net_balance ?? total);
+        if (paidIntervals.length > 0 && days <= 0 && total <= 0 && net <= 0) {
+            coveredPendingIds.push(r.id);
+        }
+    }
 
     if (coveredPendingIds.length > 0) {
         const { error } = await supabase.from('payroll').delete().in('id', coveredPendingIds);
@@ -456,16 +526,20 @@ export async function syncCoveredPendingPayrolls(
     const zeroRemainingIds: string[] = [];
     for (const { row, newStart, newEnd } of trimmedPending) {
         let rangeLogs: any[] = [];
+        const scopedAsgnIds = resolveClientScopedAssignmentIds(row, opts?.assignments);
+
         if (opts?.attendanceLogs) {
             const workerRangeLogs = opts.attendanceLogs.filter(s => {
                 if (row.worker_id && s.worker_id !== row.worker_id) return false;
                 const d = normalizePayrollDate(s.duty_date);
                 return d >= newStart && d <= newEnd;
             });
-            const asgnMatched = row.assignment_id
-                ? workerRangeLogs.filter(s => !s.assignment_id || s.assignment_id === row.assignment_id)
+            const asgnMatched = scopedAsgnIds.size > 0
+                ? workerRangeLogs.filter(s => !s.assignment_id || scopedAsgnIds.has(s.assignment_id))
                 : workerRangeLogs;
-            rangeLogs = asgnMatched.length > 0 ? asgnMatched : workerRangeLogs;
+            rangeLogs = (asgnMatched.length > 0 || (opts?.assignments && opts.assignments.length > 0))
+                ? asgnMatched
+                : workerRangeLogs;
         } else if (row.worker_id) {
             const baseQ = () =>
                 supabase
@@ -475,8 +549,8 @@ export async function syncCoveredPendingPayrolls(
                     .gte('duty_date', newStart)
                     .lte('duty_date', newEnd);
 
-            if (row.assignment_id) {
-                const res = await baseQ().eq('assignment_id', row.assignment_id);
+            if (scopedAsgnIds.size > 0) {
+                const res = await baseQ().in('assignment_id', Array.from(scopedAsgnIds));
                 if (!res.error && res.data && res.data.length > 0) {
                     rangeLogs = res.data;
                 } else {

@@ -28,6 +28,8 @@ import {
     isSettledPayrollRecord,
     getMergedPaidIntervalsForScope,
     addDaysToISODate,
+    fetchAllAttendanceLogs,
+    countWorkedDaysFromAttendance,
 } from '../utils/payrollDispatch';
 
 export default function HR() {
@@ -328,10 +330,10 @@ export default function HR() {
                 .order('created_at', { ascending: false });
             if (consentsData) setClientConsents(consentsData);
 
-            // Fetch Attendance Stats for all employees
-            const { data: monthStats } = await supabase
-              .from('attendance')
-              .select('worker_id, status, hours_worked, is_half_day, duty_date, assignment_id');
+            // Fetch ALL attendance rows across pages (avoids Supabase's 1,000-row cap)
+            const monthStats = await fetchAllAttendanceLogs(
+                'worker_id, status, hours_worked, is_half_day, is_absent, duty_date, assignment_id',
+            );
 
             let finalWorkers = [];
             if (employeeError) {
@@ -367,6 +369,7 @@ export default function HR() {
             if (canAccessPayroll && workingPayrollData.length > 0) {
                 const reconciled = await syncCoveredPendingPayrolls(workingPayrollData, {
                     attendanceLogs: monthStats || [],
+                    assignments: assignmentsData || [],
                 });
                 workingPayrollData = reconciled.rows;
             }
@@ -500,9 +503,7 @@ export default function HR() {
                         if (endDateStr && dutyDate > endDateStr) return false;
                         return true;
                     });
-                    const presentCount = workerAttendance.filter(s => !s.is_half_day && s.status !== 'Half Day' && (s.status === 'Present' || s.status === 'present' || s.status === 'On Duty')).length;
-                    const halfCount = workerAttendance.filter(s => s.is_half_day || s.status === 'Half Day').length;
-                    const verifiedDays = presentCount + (halfCount * 0.5);
+                    const verifiedDays = countWorkedDaysFromAttendance(workerAttendance);
 
                     const periodDays = start ? periodDaysInclusive(start, end) : daysInCalendarMonth();
                     const days = workerAttendance.length > 0 ? verifiedDays : (periodDays > 0 ? periodDays : 1);
@@ -685,6 +686,15 @@ export default function HR() {
                         const targetAsgnIds = new Set<string>();
                         if (p.assignment_id) targetAsgnIds.add(p.assignment_id);
                         if (matchedAsgn) targetAsgnIds.add(matchedAsgn.id);
+                        const pClientNorm = (p.client_name || p.client || '').trim().toLowerCase();
+                        if (pClientNorm && assignmentsData) {
+                            (assignmentsData || []).forEach((a: any) => {
+                                const aClientNorm = (a.clients?.client_name || a.clients?.name || '').trim().toLowerCase();
+                                if (a.employee_id === empId && aClientNorm === pClientNorm) {
+                                    targetAsgnIds.add(a.id);
+                                }
+                            });
+                        }
 
                         const paidIntervals = getMergedPaidIntervalsForScope(p, workingPayrollData);
                         const rawAsgnStart = matchedAsgn?.start_date ? matchedAsgn.start_date.split('T')[0] : '';
@@ -726,9 +736,18 @@ export default function HR() {
                             });
 
                         if (workerAttendance.length > 0) {
-                            const presentCount = workerAttendance.filter(s => !s.is_half_day && s.status !== 'Half Day' && (s.status === 'Present' || s.status === 'present' || s.status === 'On Duty')).length;
-                            const halfCount = workerAttendance.filter(s => s.is_half_day || s.status === 'Half Day').length;
-                            const verifiedDays = presentCount + (halfCount * 0.5);
+                            const verifiedDays = countWorkedDaysFromAttendance(workerAttendance);
+
+                            // If this pending row already sits alongside paid slices and has 0 worked days left, remove it instead of showing ₹0.00 PENDING
+                            if (
+                                verifiedDays === 0 &&
+                                paidIntervals.length > 0 &&
+                                (p.status === 'Pending Payment' || p.status === 'Pending') &&
+                                Number(p.paid_amount || 0) <= 0
+                            ) {
+                                if (p.id) supabase.from('payroll').delete().eq('id', p.id).then();
+                                return null;
+                            }
 
                             // Sync period boundaries with actual assignment if present (respecting paid slices)
                             const asgnStart = rawAsgnStart ? effectiveAsgnStart : '';
@@ -796,7 +815,7 @@ export default function HR() {
                     }
                 }
                 return enrichedBase;
-            });
+            }).filter(Boolean);
 
             // DB entries and synthetic items are combined. 
             // Synthetic items are already filtered above to exclude assignments that have DB payroll records.
