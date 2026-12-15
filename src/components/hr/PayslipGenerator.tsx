@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import { 
   FileText, X, Loader2, Download, Send, CalendarDays, 
   ChevronDown, ChevronUp, CheckCircle2, Clock, XCircle, 
@@ -237,8 +237,11 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
     });
   }, [pastPayrolls, safeStartDate, safeEndDate, isNothingToPayInRange]);
 
+  const attendanceReqRef = useRef(0);
+
   // Fetch attendance for active custom period
   const fetchAttendance = async () => {
+    const reqId = ++attendanceReqRef.current;
     if (isNothingToPayInRange) {
       setDailyRecords([]);
       setAttendanceSummary({
@@ -331,6 +334,8 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
         };
       });
 
+      if (reqId !== attendanceReqRef.current) return;
+
       setDailyRecords(mapped);
 
       const full = mapped.filter(d => d.status === 'Present').length;
@@ -346,9 +351,13 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
         total_days: totalPeriodDays,
       });
     } catch (err: any) {
-      toast.error('Failed to fetch attendance: ' + err.message);
+      if (reqId === attendanceReqRef.current) {
+        toast.error('Failed to fetch attendance: ' + err.message);
+      }
     } finally {
-      setIsLoadingAttendance(false);
+      if (reqId === attendanceReqRef.current) {
+        setIsLoadingAttendance(false);
+      }
     }
   };
 

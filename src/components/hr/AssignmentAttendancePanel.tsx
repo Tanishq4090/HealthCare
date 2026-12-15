@@ -301,18 +301,27 @@ export default function AssignmentAttendancePanel({ assignment, onSummaryChange,
 
       await fetchAttendance();
 
-      // Automatically keep payroll record in sync if one already exists for this specific assignment
+      // Automatically keep an open, unpaid payroll record in sync if one exists (never mutate Paid/Settled/slice rows)
       try {
         const { data: existingPayroll } = await supabase
           .from('payroll')
           .select('*')
           .eq('assignment_id', assignment.id)
           .neq('type', 'final')
+          .neq('type', 'slice')
+          .not('status', 'in', '("Paid","Settled")')
+          .is('paid_through_date', null)
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle();
 
-        if (existingPayroll) {
+        if (
+          existingPayroll &&
+          existingPayroll.status !== 'Paid' &&
+          existingPayroll.status !== 'Settled' &&
+          existingPayroll.type !== 'slice' &&
+          !existingPayroll.paid_through_date
+        ) {
           const pStart = existingPayroll.period_start || format(startDate, 'yyyy-MM-dd');
           const pEnd = existingPayroll.period_end ? (dateStr > existingPayroll.period_end ? dateStr : existingPayroll.period_end) : format(endDate, 'yyyy-MM-dd');
 
