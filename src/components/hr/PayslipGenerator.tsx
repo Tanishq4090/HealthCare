@@ -9,7 +9,8 @@ import autoTable from 'jspdf-autotable';
 import { supabase } from '../../lib/supabase';
 import { toast } from 'sonner';
 import { format, eachDayOfInterval, parseISO, isAfter } from 'date-fns';
-import { calculateWorkerPay, resolveAssignmentHoursPerDay } from '../../utils/workerPayroll';
+import { calculateWorkerPay, resolveAssignmentHoursPerDay, resolveWorkerDailyRate } from '../../utils/workerPayroll';
+import { isSettledPayrollRecord, syncCoveredPendingPayrolls } from '../../utils/payrollDispatch';
 
 interface PayslipGeneratorProps {
   assignment: {
@@ -52,6 +53,16 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
   const [pastPayrolls, setPastPayrolls] = useState<any[]>([]);
   const [isLoadingPastPayrolls, setIsLoadingPastPayrolls] = useState(false);
 
+  const filterRelatedPayrolls = (rows: any[]) =>
+    (rows || []).filter((p: any) => {
+      if (p.assignment_id !== assignment.id) {
+        const pClient = (p.client_name || '').trim().toLowerCase();
+        const aClient = (client?.client_name || '').trim().toLowerCase();
+        if (!pClient || !aClient || pClient !== aClient) return false;
+      }
+      return true;
+    });
+
   // 2. Fetch past billing/payment records for this worker and assignment
   const fetchPastPayrolls = async () => {
     setIsLoadingPastPayrolls(true);
@@ -61,21 +72,43 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
         .select('*')
         .eq('worker_id', assignment.employee_id)
         .order('period_start', { ascending: true });
-      
-      const seenPeriods = new Set<string>();
-      const related = (data || []).filter((p: any) => {
-        if (p.assignment_id !== assignment.id) {
-          const pClient = (p.client_name || '').trim().toLowerCase();
-          const aClient = (client?.client_name || '').trim().toLowerCase();
-          if (!pClient || !aClient || pClient !== aClient) return false;
-        }
-        const pStart = p.period_start?.split('T')[0] || '';
-        const pEnd = p.period_end?.split('T')[0] || '';
-        const key = `${pStart}_${pEnd}`;
-        if (seenPeriods.has(key)) return false;
-        seenPeriods.add(key);
-        return true;
+
+      const rawRelated = filterRelatedPayrolls(data || []);
+      const resolvedFallbackRate = resolveWorkerDailyRate({
+        rate_10hr: emp?.rate_10hr,
+        rate_24hr: emp?.rate_24hr,
+        hoursPerDay: resolveAssignmentHoursPerDay(assignment.hours_per_day),
       });
+
+      const { rows: reconciledRows } = await syncCoveredPendingPayrolls(rawRelated, {
+        fallbackDailyRate: resolvedFallbackRate,
+      });
+
+      // Prefer settled/paid rows over pending rows if duplicate exact date pairs remain
+      const prioritized = [...reconciledRows].sort((a: any, b: any) => {
+        const aSettled = isSettledPayrollRecord(a) ? 1 : 0;
+        const bSettled = isSettledPayrollRecord(b) ? 1 : 0;
+        if (aSettled !== bSettled) return bSettled - aSettled;
+        const pA = a.period_start?.split('T')[0] || '';
+        const pB = b.period_start?.split('T')[0] || '';
+        return pA.localeCompare(pB);
+      });
+
+      const seenPeriods = new Set<string>();
+      const related = prioritized
+        .filter((p: any) => {
+          const pStart = p.period_start?.split('T')[0] || '';
+          const pEnd = p.period_end?.split('T')[0] || '';
+          const key = `${pStart}_${pEnd}`;
+          if (seenPeriods.has(key)) return false;
+          seenPeriods.add(key);
+          return true;
+        })
+        .sort((a: any, b: any) => {
+          const pA = a.period_start?.split('T')[0] || '';
+          const pB = b.period_start?.split('T')[0] || '';
+          return pA.localeCompare(pB);
+        });
 
       setPastPayrolls(related);
       return related;
@@ -147,17 +180,19 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
     }
   }, [endDateStr, assignmentEndDate]);
 
-  const safeStartDate = isAfter(activeStartDate, activeEndDate) ? activeEndDate : activeStartDate;
+  const isNothingToPayInRange = isAfter(activeStartDate, activeEndDate);
+  const safeStartDate = activeStartDate;
   const safeEndDate = activeEndDate;
 
   // Total days in active selected period
   const totalPeriodDays = useMemo(() => {
+    if (isNothingToPayInRange) return 0;
     try {
       return eachDayOfInterval({ start: safeStartDate, end: safeEndDate }).length;
     } catch {
       return 0;
     }
-  }, [safeStartDate, safeEndDate]);
+  }, [isNothingToPayInRange, safeStartDate, safeEndDate]);
 
   // Attendance state
   const [isGenerating, setIsGenerating] = useState(false);
@@ -192,6 +227,7 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
 
   // Check if current active slice matches an existing saved payroll
   const matchingExistingPayroll = useMemo(() => {
+    if (isNothingToPayInRange) return null;
     const s = format(safeStartDate, 'yyyy-MM-dd');
     const e = format(safeEndDate, 'yyyy-MM-dd');
     return pastPayrolls.find(p => {
@@ -199,10 +235,22 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
       const pEnd = p.period_end?.split('T')[0];
       return pStart === s && pEnd === e;
     });
-  }, [pastPayrolls, safeStartDate, safeEndDate]);
+  }, [pastPayrolls, safeStartDate, safeEndDate, isNothingToPayInRange]);
 
   // Fetch attendance for active custom period
   const fetchAttendance = async () => {
+    if (isNothingToPayInRange) {
+      setDailyRecords([]);
+      setAttendanceSummary({
+        days_full: 0,
+        days_present: 0,
+        days_half: 0,
+        days_absent: 0,
+        total_days: 0,
+      });
+      setIsLoadingAttendance(false);
+      return;
+    }
     setIsLoadingAttendance(true);
     try {
       const isSyntheticId = assignment.id.startsWith('temp-');
@@ -618,31 +666,51 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
       if (error) throw error;
     }
 
+    if (isPaid) {
+      const { data: workerPayrolls } = await supabase
+        .from('payroll')
+        .select('*')
+        .eq('worker_id', assignment.employee_id);
+      if (workerPayrolls && workerPayrolls.length > 0) {
+        await syncCoveredPendingPayrolls(filterRelatedPayrolls(workerPayrolls), {
+          fallbackDailyRate: dailyRate,
+        });
+      }
+    }
+
     await supabase.from('worker_assignments').update({
       payslip_generated: true,
       advance_paid: advanceDeduction,
     }).eq('id', assignment.id);
   };
 
+  const advanceToNextUnpaidPeriod = (paidEndDate: Date) => {
+    const [ey, em, ed] = format(paidEndDate, 'yyyy-MM-dd').split('-').map(Number);
+    const nextDay = new Date(ey, em - 1, ed + 1);
+    const nextStartStr = format(nextDay, 'yyyy-MM-dd');
+    const asgnEndStr = format(assignmentEndDate, 'yyyy-MM-dd');
+    setStartDateStr(nextStartStr);
+    setEndDateStr(asgnEndStr);
+    if (nextStartStr > asgnEndStr) {
+      toast.info(`All caught up! Paid through ${format(paidEndDate, 'dd MMM yyyy')}.`);
+    } else {
+      toast.info(`Next unpaid period ready: ${format(nextDay, 'dd MMM yyyy')} to Present.`);
+    }
+  };
+
   // Mark slice as Paid
   const handleMarkAsPaid = async () => {
+    if (isNothingToPayInRange) { toast.info('All days in this range are already paid.'); return; }
     if (!attendanceSummary) { toast.error('Load attendance first'); return; }
     setIsMarkingPaid(true);
     try {
       await savePayslipToDB({ markAsPaid: true });
       const currentPeriodLabel = `${format(safeStartDate, 'dd MMM yyyy')} – ${format(safeEndDate, 'dd MMM yyyy')}`;
       toast.success(`Period ${currentPeriodLabel} marked as PAID (₹${Math.abs(netPayable).toLocaleString('en-IN')})! ✅`);
-      
-      const updatedRows = await fetchPastPayrolls();
-      onGenerated();
 
-      // Automatically advance startDateStr to the day after this paid slice's end date!
-      const [ey, em, ed] = format(safeEndDate, 'yyyy-MM-dd').split('-').map(Number);
-      const nextDay = new Date(ey, em - 1, ed + 1);
-      const nextStartStr = format(nextDay, 'yyyy-MM-dd');
-      setStartDateStr(nextStartStr);
-      setEndDateStr(format(assignmentEndDate, 'yyyy-MM-dd'));
-      toast.info(`Next unpaid period ready: ${format(nextDay, 'dd MMM yyyy')} to Present.`);
+      await fetchPastPayrolls();
+      onGenerated();
+      advanceToNextUnpaidPeriod(safeEndDate);
     } catch (err: any) {
       toast.error('Failed to mark as paid: ' + err.message);
     } finally {
@@ -652,6 +720,7 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
 
   // Download PDF
   const handleGeneratePayslip = async () => {
+    if (isNothingToPayInRange) { toast.info('All days in this range are already paid.'); return; }
     if (!attendanceSummary) { toast.error('Load attendance first'); return; }
     setIsGenerating(true);
     try {
@@ -664,14 +733,7 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
       toast.success('Worker payslip generated and saved!');
       await fetchPastPayrolls();
       onGenerated();
-
-      // Automatically advance startDateStr to the day after this slice's end date
-      const [ey, em, ed] = format(safeEndDate, 'yyyy-MM-dd').split('-').map(Number);
-      const nextDay = new Date(ey, em - 1, ed + 1);
-      const nextStartStr = format(nextDay, 'yyyy-MM-dd');
-      setStartDateStr(nextStartStr);
-      setEndDateStr(format(assignmentEndDate, 'yyyy-MM-dd'));
-      toast.info(`Next unpaid period ready: ${format(nextDay, 'dd MMM yyyy')} to Present.`);
+      advanceToNextUnpaidPeriod(safeEndDate);
     } catch (err: any) {
       toast.error('Failed: ' + err.message);
     } finally {
@@ -681,6 +743,7 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
 
   // Send via WhatsApp
   const handleSendWhatsApp = async () => {
+    if (isNothingToPayInRange) { toast.info('All days in this range are already paid.'); return; }
     if (!attendanceSummary) { toast.error('Load attendance first'); return; }
     let phone = emp?.phone || '';
     if (!phone) {
@@ -722,14 +785,7 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
       toast.success('Payslip dispatched via WhatsApp successfully! ✅', { id: toastId });
       await fetchPastPayrolls();
       onGenerated();
-
-      // Automatically advance startDateStr to the day after this slice's end date
-      const [ey, em, ed] = format(safeEndDate, 'yyyy-MM-dd').split('-').map(Number);
-      const nextDay = new Date(ey, em - 1, ed + 1);
-      const nextStartStr = format(nextDay, 'yyyy-MM-dd');
-      setStartDateStr(nextStartStr);
-      setEndDateStr(format(assignmentEndDate, 'yyyy-MM-dd'));
-      toast.info(`Next unpaid period ready: ${format(nextDay, 'dd MMM yyyy')} to Present.`);
+      advanceToNextUnpaidPeriod(safeEndDate);
     } catch (err: any) {
       toast.error('Failed to dispatch: ' + err.message, { id: toastId });
     } finally {
@@ -838,7 +894,7 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
                   Rate: ₹{Math.round(dailyRate).toLocaleString('en-IN')}/day
                 </span>
                 <span className="text-[11px] font-bold text-[#1AA6A8] bg-[#EAFBFB] border border-[#1AA6A8]/30 px-2.5 py-1 rounded-lg">
-                  {totalPeriodDays} {totalPeriodDays === 1 ? 'day' : 'days'} selected
+                  {isNothingToPayInRange ? 'Paid up to date' : `${totalPeriodDays} ${totalPeriodDays === 1 ? 'day' : 'days'} selected`}
                 </span>
               </div>
             </div>
@@ -855,7 +911,7 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
                   </p>
                 </div>
                 <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                  Unpaid Day 1
+                  {isNothingToPayInRange ? 'Next Cycle' : 'Unpaid Day 1'}
                 </span>
               </div>
 
@@ -868,7 +924,7 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
                   <input
                     type="date"
                     value={endDateStr}
-                    min={startDateStr}
+                    min={isNothingToPayInRange ? undefined : startDateStr}
                     onChange={(e) => setEndDateStr(e.target.value)}
                     className="w-full text-sm font-bold text-slate-900 bg-transparent focus:outline-none cursor-pointer mt-0.5"
                   />
@@ -917,6 +973,26 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
               </div>
             )}
           </div>
+
+          {/* All Caught Up Banner when already paid past Pay Through date */}
+          {isNothingToPayInRange && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl p-3.5 flex items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                <div>
+                  <p className="font-bold">
+                    All caught up! Paid through {latestPaidThroughDate ? format(parseISO(latestPaidThroughDate), 'dd MMM yyyy') : format(safeEndDate, 'dd MMM yyyy')}.
+                  </p>
+                  <p className="text-[11px] text-emerald-700 mt-0.5">
+                    No unpaid days remain up to the selected Pay Through date. Change Pay Through to {format(safeStartDate, 'dd MMM yyyy')} or later to pay ahead.
+                  </p>
+                </div>
+              </div>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide border bg-emerald-100 text-emerald-700 border-emerald-300 shrink-0">
+                Caught Up
+              </span>
+            </div>
+          )}
 
           {/* Current Period Matching Status Banner */}
           {matchingExistingPayroll && (
@@ -1121,7 +1197,10 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
           <div className="grid grid-cols-1 gap-4">
             <div className="border border-slate-200 rounded-xl p-4 space-y-2">
               <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-500"></span> Worker Payslip ({format(safeStartDate, 'dd MMM')} – {format(safeEndDate, 'dd MMM yyyy')})
+                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>{' '}
+                {isNothingToPayInRange
+                  ? 'Worker Payslip (No Unpaid Days)'
+                  : `Worker Payslip (${format(safeStartDate, 'dd MMM')} – ${format(safeEndDate, 'dd MMM yyyy')})`}
               </h3>
               <div className="space-y-1.5 text-sm">
                 <div className="flex justify-between text-slate-600"><span>Assigned Client</span><span className="font-semibold text-slate-800">{client?.client_name || 'N/A'}</span></div>
@@ -1149,7 +1228,7 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
           <button
             type="button"
             onClick={handleMarkAsPaid}
-            disabled={isMarkingPaid || isGenerating || !attendanceSummary}
+            disabled={isMarkingPaid || isGenerating || !attendanceSummary || isNothingToPayInRange}
             className={`flex-1 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 ${
               matchingExistingPayroll?.status === 'Paid'
                 ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
@@ -1165,7 +1244,7 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
           <button
             type="button"
             onClick={handleGeneratePayslip}
-            disabled={isGenerating || isMarkingPaid || !attendanceSummary}
+            disabled={isGenerating || isMarkingPaid || !attendanceSummary || isNothingToPayInRange}
             className="flex-1 py-2.5 bg-slate-900 text-white rounded-xl font-semibold text-sm hover:bg-slate-800 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
             title="Download PDF payslip for this date range"
           >
@@ -1177,7 +1256,7 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
           <button
             type="button"
             onClick={handleSendWhatsApp}
-            disabled={isGenerating || isMarkingPaid || !attendanceSummary}
+            disabled={isGenerating || isMarkingPaid || !attendanceSummary || isNothingToPayInRange}
             className="flex-1 py-2.5 bg-green-500 text-white rounded-xl font-semibold text-sm hover:bg-green-600 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
             title="Send PDF payslip to worker WhatsApp & record as Paid"
           >

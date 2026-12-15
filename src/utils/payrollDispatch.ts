@@ -82,6 +82,7 @@ export async function toggleWorkerPaidStatus(
     if (!isSyntheticPayrollItem(item) && item.id) {
         const { error } = await supabase.from('payroll').update(payload).eq('id', item.id);
         if (error) throw error;
+        await cleanupCoveredPendingForWorker(item.worker_id, item.worker);
         return { newStatus, paidAmount: newPaidAmount, remainingDue: newNetBalance };
     }
 
@@ -102,6 +103,7 @@ export async function toggleWorkerPaidStatus(
         if (existing?.id) {
             const { error } = await supabase.from('payroll').update(payload).eq('id', existing.id);
             if (error) throw error;
+            await cleanupCoveredPendingForWorker(item.worker_id, item.worker);
             return { newStatus, paidAmount: newPaidAmount, remainingDue: newNetBalance };
         }
 
@@ -129,6 +131,7 @@ export async function toggleWorkerPaidStatus(
             });
 
         if (error) throw error;
+        await cleanupCoveredPendingForWorker(item.worker_id, item.worker);
         return { newStatus, paidAmount: newPaidAmount, remainingDue: newNetBalance };
     }
 
@@ -163,6 +166,7 @@ export async function markPayslipDispatched(
     const applyUpdate = async (id: string) => {
         const { error } = await supabase.from('payroll').update(payload).eq('id', id);
         if (error) throw error;
+        await cleanupCoveredPendingForWorker(item.worker_id, item.worker);
         return id;
     };
 
@@ -207,6 +211,7 @@ export async function markPayslipDispatched(
             .single();
 
         if (error) throw error;
+        await cleanupCoveredPendingForWorker(item.worker_id, item.worker);
         return inserted?.id ?? null;
     }
 
@@ -242,5 +247,305 @@ export async function markPayslipDispatched(
         .single();
 
     if (error) throw error;
+    await cleanupCoveredPendingForWorker(item.worker_id, item.worker);
     return inserted?.id ?? null;
+}
+
+export interface DateInterval {
+    start: string;
+    end: string;
+}
+
+export interface TrimmedPendingPayroll {
+    row: any;
+    newStart: string;
+    newEnd: string;
+}
+
+const INVALID_CLIENT_NAMES = new Set(['', 'n/a', 'unassigned', 'internal / general operations']);
+
+/** Extract YYYY-MM-DD from an ISO or date string. */
+export function normalizePayrollDate(val?: string | null): string {
+    if (!val) return '';
+    return String(val).split('T')[0].trim();
+}
+
+/** Add calendar days to a YYYY-MM-DD date string without timezone drift. */
+export function addDaysToISODate(isoDate: string, days: number): string {
+    const [y, m, d] = isoDate.split('-').map(Number);
+    if (!y || !m || !d) return isoDate;
+    return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** Whether a payroll row represents a settled/paid record rather than pending pay. */
+export function isSettledPayrollRecord(row: any): boolean {
+    if (!row) return false;
+    if (row.status === 'Paid' || row.status === 'Settled') return true;
+    const isExplicitPending =
+        row.status === 'Pending Payment' ||
+        row.status === 'Pending' ||
+        row.status === 'Partially Paid' ||
+        row.status === 'Sent';
+    return Boolean(row.paid_through_date) && !isExplicitPending;
+}
+
+/** Check whether two payroll rows belong to the same worker and assignment/client scope. */
+export function doPayrollRowsShareScope(a: any, b: any): boolean {
+    if (!a || !b) return false;
+    const aWorkerId = a.worker_id || null;
+    const bWorkerId = b.worker_id || null;
+    if (aWorkerId && bWorkerId) {
+        if (aWorkerId !== bWorkerId) return false;
+    } else {
+        const aWorker = (a.worker || '').trim().toLowerCase();
+        const bWorker = (b.worker || '').trim().toLowerCase();
+        if (!aWorker || !bWorker || aWorker !== bWorker) return false;
+    }
+
+    if (a.assignment_id && b.assignment_id && a.assignment_id === b.assignment_id) {
+        return true;
+    }
+
+    const aClient = (a.client_name || a.client || '').trim().toLowerCase();
+    const bClient = (b.client_name || b.client || '').trim().toLowerCase();
+    return !INVALID_CLIENT_NAMES.has(aClient) && !INVALID_CLIENT_NAMES.has(bClient) && aClient === bClient;
+}
+
+/** Sort and merge overlapping or contiguous (end + 1 day == next.start) date intervals. */
+export function mergeDateIntervals(intervals: DateInterval[]): DateInterval[] {
+    const valid = intervals
+        .filter(iv => iv.start && iv.end && iv.start <= iv.end)
+        .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : a.end.localeCompare(b.end)));
+
+    const merged: DateInterval[] = [];
+    for (const iv of valid) {
+        if (merged.length === 0) {
+            merged.push({ ...iv });
+            continue;
+        }
+        const last = merged[merged.length - 1];
+        if (iv.start <= addDaysToISODate(last.end, 1)) {
+            if (iv.end > last.end) last.end = iv.end;
+        } else {
+            merged.push({ ...iv });
+        }
+    }
+    return merged;
+}
+
+/** Merged settled/paid intervals matching a target payroll row or scope object. */
+export function getMergedPaidIntervalsForScope(scopeTarget: any, allRows: any[]): DateInterval[] {
+    const matchingPaid = (allRows || []).filter(
+        r => isSettledPayrollRecord(r) && doPayrollRowsShareScope(scopeTarget, r),
+    );
+    return mergeDateIntervals(
+        matchingPaid.map(r => ({
+            start: normalizePayrollDate(r.period_start),
+            end: normalizePayrollDate(r.paid_through_date || r.period_end),
+        })),
+    );
+}
+
+/**
+ * Identify pending payroll rows that are completely covered by paid slices (for removal)
+ * or partially overlapped on their start/end edges (for trimming to remaining unpaid dates).
+ */
+export function reconcilePendingAgainstPaidSlices(rows: any[]): {
+    coveredPendingIds: string[];
+    trimmedPending: TrimmedPendingPayroll[];
+} {
+    const settledRows = (rows || []).filter(r => isSettledPayrollRecord(r));
+    const pendingRows = (rows || []).filter(r => !isSettledPayrollRecord(r) && r?.id);
+
+    const coveredPendingIds: string[] = [];
+    const trimmedPending: TrimmedPendingPayroll[] = [];
+
+    for (const p of pendingRows) {
+        const pStart = normalizePayrollDate(p.period_start);
+        const pEnd = normalizePayrollDate(p.period_end);
+        if (!pStart || !pEnd || pStart > pEnd) continue;
+
+        const paidIntervals = getMergedPaidIntervalsForScope(p, settledRows);
+        if (paidIntervals.length === 0) continue;
+
+        if (paidIntervals.some(iv => iv.start <= pStart && iv.end >= pEnd)) {
+            coveredPendingIds.push(p.id);
+            continue;
+        }
+
+        let remStart = pStart;
+        let remEnd = pEnd;
+
+        for (const iv of paidIntervals) {
+            if (iv.start <= remStart && iv.end >= remStart) {
+                remStart = addDaysToISODate(iv.end, 1);
+            }
+        }
+        for (let i = paidIntervals.length - 1; i >= 0; i--) {
+            const iv = paidIntervals[i];
+            if (iv.start <= remEnd && iv.end >= remEnd) {
+                remEnd = addDaysToISODate(iv.start, -1);
+            }
+        }
+
+        if (remStart > remEnd) {
+            coveredPendingIds.push(p.id);
+        } else if (remStart !== pStart || remEnd !== pEnd) {
+            trimmedPending.push({ row: p, newStart: remStart, newEnd: remEnd });
+        }
+    }
+
+    return { coveredPendingIds, trimmedPending };
+}
+
+function countWorkedDaysFromAttendance(logs: any[]): number {
+    const byDate = new Map<string, any>();
+    for (const log of logs || []) {
+        const dateKey = normalizePayrollDate(log?.duty_date);
+        if (dateKey && !byDate.has(dateKey)) {
+            byDate.set(dateKey, log);
+        }
+    }
+
+    let total = 0;
+    for (const r of byDate.values()) {
+        const isHalf = Boolean(r?.is_half_day || r?.status === 'Half Day' || r?.status === 'half_day');
+        const isAbs = Boolean(r?.is_absent || r?.status === 'Absent' || r?.status === 'absent');
+        if (isHalf) total += 0.5;
+        else if (!isAbs) total += 1;
+    }
+    return total;
+}
+
+function formatSliceLabel(startISO: string, endISO: string): string {
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fmt = (iso: string, withYear: boolean) => {
+        const [y, m, d] = iso.split('-').map(Number);
+        if (!y || !m || !d) return iso;
+        const mon = MONTHS[m - 1] || '';
+        return withYear ? `${String(d).padStart(2, '0')} ${mon} ${y}` : `${String(d).padStart(2, '0')} ${mon}`;
+    };
+    return `${fmt(startISO, false)} – ${fmt(endISO, true)}`;
+}
+
+/**
+ * Reconcile pending payroll rows against paid slices in Supabase:
+ * deletes fully covered pending rows and trims/recalculates partially covered ones.
+ */
+export async function syncCoveredPendingPayrolls(
+    rows: any[],
+    opts?: {
+        attendanceLogs?: any[];
+        fallbackDailyRate?: number;
+    },
+): Promise<{
+    rows: any[];
+    deletedIds: string[];
+    trimmedIds: string[];
+}> {
+    const { coveredPendingIds, trimmedPending } = reconcilePendingAgainstPaidSlices(rows);
+
+    if (coveredPendingIds.length > 0) {
+        const { error } = await supabase.from('payroll').delete().in('id', coveredPendingIds);
+        if (error) {
+            console.warn('Failed to delete covered pending payroll rows:', error);
+        }
+    }
+
+    const updatedById = new Map<string, any>();
+    const zeroRemainingIds: string[] = [];
+    for (const { row, newStart, newEnd } of trimmedPending) {
+        let rangeLogs: any[] = [];
+        if (opts?.attendanceLogs) {
+            const workerRangeLogs = opts.attendanceLogs.filter(s => {
+                if (row.worker_id && s.worker_id !== row.worker_id) return false;
+                const d = normalizePayrollDate(s.duty_date);
+                return d >= newStart && d <= newEnd;
+            });
+            const asgnMatched = row.assignment_id
+                ? workerRangeLogs.filter(s => !s.assignment_id || s.assignment_id === row.assignment_id)
+                : workerRangeLogs;
+            rangeLogs = asgnMatched.length > 0 ? asgnMatched : workerRangeLogs;
+        } else if (row.worker_id) {
+            const baseQ = () =>
+                supabase
+                    .from('attendance')
+                    .select('duty_date, status, is_half_day, is_absent, assignment_id')
+                    .eq('worker_id', row.worker_id)
+                    .gte('duty_date', newStart)
+                    .lte('duty_date', newEnd);
+
+            if (row.assignment_id) {
+                const res = await baseQ().eq('assignment_id', row.assignment_id);
+                if (!res.error && res.data && res.data.length > 0) {
+                    rangeLogs = res.data;
+                } else {
+                    const fallback = await baseQ();
+                    rangeLogs = fallback.data || [];
+                }
+            } else {
+                const res = await baseQ();
+                rangeLogs = res.data || [];
+            }
+        }
+
+        const daysWorked = countWorkedDaysFromAttendance(rangeLogs);
+        const dailyRate = Number(row.daily_rate || opts?.fallbackDailyRate || 0);
+        const totalAmount = daysWorked * dailyRate;
+        const paidAmount = Number(row.paid_amount || 0);
+        const advanceAmount = Number(row.advance_amount || 0);
+        const netBalance = Math.max(0, totalAmount - paidAmount - advanceAmount);
+
+        if (daysWorked === 0 || netBalance <= 0) {
+            const { error } = await supabase.from('payroll').delete().eq('id', row.id);
+            if (!error) {
+                zeroRemainingIds.push(row.id);
+            } else {
+                console.warn('Failed to delete zero-balance trimmed pending row:', error);
+            }
+            continue;
+        }
+
+        const serviceMonth = formatSliceLabel(newStart, newEnd);
+
+        const patch = {
+            period_start: newStart,
+            period_end: newEnd,
+            days_worked: daysWorked,
+            days_counted: daysWorked,
+            total_amount: totalAmount,
+            net_balance: netBalance,
+            service_month: serviceMonth,
+            updated_at: new Date().toISOString(),
+        };
+
+        const { error } = await supabase.from('payroll').update(patch).eq('id', row.id);
+        if (error) {
+            console.warn('Failed to trim overlapping pending payroll row:', error);
+        } else {
+            updatedById.set(row.id, { ...row, ...patch });
+        }
+    }
+
+    const allDeletedIds = [...coveredPendingIds, ...zeroRemainingIds];
+    const deletedSet = new Set(allDeletedIds);
+    const cleanedRows = (rows || [])
+        .filter(r => !deletedSet.has(r.id))
+        .map(r => updatedById.get(r.id) || r);
+
+    return {
+        rows: cleanedRows,
+        deletedIds: allDeletedIds,
+        trimmedIds: Array.from(updatedById.keys()),
+    };
+}
+
+async function cleanupCoveredPendingForWorker(workerId?: string | null, workerName?: string | null) {
+    if (!workerId && !workerName) return;
+    const query = supabase.from('payroll').select('*');
+    const { data, error } = workerId
+        ? await query.eq('worker_id', workerId)
+        : await query.eq('worker', workerName);
+    if (error || !data || data.length === 0) return;
+    await syncCoveredPendingPayrolls(data);
 }

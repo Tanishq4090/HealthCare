@@ -19,7 +19,16 @@ import {
     periodDaysInclusive,
     daysInCalendarMonth,
 } from '../utils/workerPayroll';
-import { markPayslipDispatched, toggleWorkerPaidStatus, computePayrollBalance, PAYSLIP_SENT_STATUS } from '../utils/payrollDispatch';
+import {
+    markPayslipDispatched,
+    toggleWorkerPaidStatus,
+    computePayrollBalance,
+    PAYSLIP_SENT_STATUS,
+    syncCoveredPendingPayrolls,
+    isSettledPayrollRecord,
+    getMergedPaidIntervalsForScope,
+    addDaysToISODate,
+} from '../utils/payrollDispatch';
 
 export default function HR() {
     const { user, hasAccess } = useAuth();
@@ -354,6 +363,14 @@ export default function HR() {
                 .select('id, legacy_assignment_id, client_id, lead_id, service_type, hours_per_day, start_date, end_date, status, notes, service_worker_assignments(id, employee_id, start_date, end_date)');
             setServicesList(servicesData || []);
 
+            let workingPayrollData = payrollData || [];
+            if (canAccessPayroll && workingPayrollData.length > 0) {
+                const reconciled = await syncCoveredPendingPayrolls(workingPayrollData, {
+                    attendanceLogs: monthStats || [],
+                });
+                workingPayrollData = reconciled.rows;
+            }
+
             // Build payroll items: prefer official DB records, fall back to synthetic items only if no DB payroll exists for that worker & client/service
             // Deduplicate assignments so the same employee is not treated as having multiple concurrent active deployments for the same client
             const seenActiveWorkerClient = new Set<string>();
@@ -371,8 +388,8 @@ export default function HR() {
                     if (!isActiveOrCompleted) return false;
                     if (!a.employee_id) return false;
 
-                    const hasMatchingDbPayroll = (payrollData || []).some((p: any) => {
-                        const isSettledPaid = p.type === 'final' || p.type === 'slice' || p.status === 'Paid' || p.status === 'Settled' || !!p.paid_through_date;
+                    const hasMatchingDbPayroll = workingPayrollData.some((p: any) => {
+                        const isSettledPaid = isSettledPayrollRecord(p) || p.type === 'slice';
                         if (p.assignment_id === a.id) {
                             if (a.assignment_status === 'active' && isSettledPaid) return false;
                             return true;
@@ -435,7 +452,7 @@ export default function HR() {
                     const clientObj = a.clients;
 
                     // Check for prior paid/settled payroll records for this assignment (e.g. monthly slices)
-                    const paidEntries = (payrollData || []).filter((p: any) => {
+                    const paidEntries = workingPayrollData.filter((p: any) => {
                         const matchAsgnId = p.assignment_id && p.assignment_id === a.id;
                         const matchWorker = (p.worker_id && p.worker_id === a.employee_id) ||
                                             ((p.worker || '').trim().toLowerCase() === (emp?.full_name || '').trim().toLowerCase());
@@ -547,10 +564,13 @@ export default function HR() {
                 });
 
             // Show ALL payroll records from DB — deduplicate duplicate assignment rows (favoring 'final' payslips) and sync attendance
-            const rawValid = (payrollData || []).filter((p: any) => !!p.worker);
-            
-            // Sort so 'final' payslips take priority, then latest created
+            const rawValid = workingPayrollData.filter((p: any) => !!p.worker);
+
+            // Sort so paid/settled rows take priority over pending duplicates, then 'final', then latest created
             const sortedDb = [...rawValid].sort((a: any, b: any) => {
+                const aPaid = isSettledPayrollRecord(a) ? 1 : 0;
+                const bPaid = isSettledPayrollRecord(b) ? 1 : 0;
+                if (aPaid !== bPaid) return bPaid - aPaid;
                 if (a.type === 'final' && b.type !== 'final') return -1;
                 if (b.type === 'final' && a.type !== 'final') return 1;
                 return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
@@ -666,7 +686,16 @@ export default function HR() {
                         if (p.assignment_id) targetAsgnIds.add(p.assignment_id);
                         if (matchedAsgn) targetAsgnIds.add(matchedAsgn.id);
 
-                        const sStr = matchedAsgn?.start_date ? matchedAsgn.start_date.split('T')[0] : (p.period_start ? p.period_start.split('T')[0] : '');
+                        const paidIntervals = getMergedPaidIntervalsForScope(p, workingPayrollData);
+                        const rawAsgnStart = matchedAsgn?.start_date ? matchedAsgn.start_date.split('T')[0] : '';
+                        let effectiveAsgnStart = rawAsgnStart || (p.period_start ? p.period_start.split('T')[0] : '');
+                        for (const iv of paidIntervals) {
+                            if (effectiveAsgnStart && iv.start <= effectiveAsgnStart && iv.end >= effectiveAsgnStart) {
+                                effectiveAsgnStart = addDaysToISODate(iv.end, 1);
+                            }
+                        }
+
+                        const sStr = effectiveAsgnStart || (p.period_start ? p.period_start.split('T')[0] : '');
                         const eStr = matchedAsgn?.end_date ? matchedAsgn.end_date.split('T')[0] : (p.period_end ? p.period_end.split('T')[0] : '');
 
                         // If attendance exists on or after eStr (e.g. today when released), ensure effective end date includes it
@@ -675,32 +704,40 @@ export default function HR() {
                             if (targetAsgnIds.size > 0 && s.assignment_id && !targetAsgnIds.has(s.assignment_id)) return false;
                             return true;
                         }).reduce((max, s) => (s.duty_date && s.duty_date > max ? s.duty_date : max), '');
-                        const effectiveEStr = (maxAttForWorker && eStr && maxAttForWorker > eStr) ? maxAttForWorker : eStr;
-
-                        const workerAttendance = (monthStats || []).filter(s => {
-                            if (s.worker_id !== empId) return false;
-                            if (s.assignment_id && targetAsgnIds.size > 0 && !targetAsgnIds.has(s.assignment_id)) {
-                                return false;
+                        let effectiveEStr = (maxAttForWorker && eStr && maxAttForWorker > eStr) ? maxAttForWorker : eStr;
+                        for (let i = paidIntervals.length - 1; i >= 0; i--) {
+                            const iv = paidIntervals[i];
+                            if (effectiveEStr && iv.start <= effectiveEStr && iv.end >= effectiveEStr) {
+                                effectiveEStr = addDaysToISODate(iv.start, -1);
                             }
-                            const d = s.duty_date;
-                            if (sStr && d < sStr) return false;
-                            if (effectiveEStr && d > effectiveEStr) return false;
-                            return true;
-                        });
+                        }
+
+                        const workerAttendance = (sStr && effectiveEStr && sStr > effectiveEStr)
+                            ? []
+                            : (monthStats || []).filter(s => {
+                                if (s.worker_id !== empId) return false;
+                                if (s.assignment_id && targetAsgnIds.size > 0 && !targetAsgnIds.has(s.assignment_id)) {
+                                    return false;
+                                }
+                                const d = s.duty_date;
+                                if (sStr && d < sStr) return false;
+                                if (effectiveEStr && d > effectiveEStr) return false;
+                                return true;
+                            });
 
                         if (workerAttendance.length > 0) {
                             const presentCount = workerAttendance.filter(s => !s.is_half_day && s.status !== 'Half Day' && (s.status === 'Present' || s.status === 'present' || s.status === 'On Duty')).length;
                             const halfCount = workerAttendance.filter(s => s.is_half_day || s.status === 'Half Day').length;
                             const verifiedDays = presentCount + (halfCount * 0.5);
 
-                            // Sync period boundaries with actual assignment if present
-                            const asgnStart = matchedAsgn?.start_date ? matchedAsgn.start_date.split('T')[0] : '';
+                            // Sync period boundaries with actual assignment if present (respecting paid slices)
+                            const asgnStart = rawAsgnStart ? effectiveAsgnStart : '';
                             const asgnEnd = effectiveEStr || (matchedAsgn?.end_date ? matchedAsgn.end_date.split('T')[0] : '');
                             let updatedStart = p.period_start;
                             let updatedEnd = p.period_end;
                             let datesChanged = false;
 
-                            if (asgnStart && (!updatedStart || updatedStart > asgnStart)) {
+                            if (asgnStart && (!updatedStart || updatedStart !== asgnStart)) {
                                 updatedStart = asgnStart;
                                 datesChanged = true;
                             }
