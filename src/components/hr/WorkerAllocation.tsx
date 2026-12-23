@@ -5,7 +5,7 @@ import {
   Users, UserPlus, Briefcase, Copy, Check, ExternalLink,
   ChevronDown, ChevronUp, MoreVertical, Building2, Shield, Trash2, RotateCcw,
   Calendar, FileText, Phone, MapPin, Search, X, Upload, Loader2, RefreshCw, Link2, MessageCircle, Edit2, AlertTriangle, Coins, Clock, Lock,
-  LayoutList, LayoutGrid,
+  LayoutList, LayoutGrid, KeyRound, Shuffle, CheckCircle2,
 } from 'lucide-react';
 
 // shadcn/ui
@@ -1172,9 +1172,215 @@ function IDCardPreviewDialog({ employee, open, onClose }: { employee: Employee |
   );
 }
 
+// ── Worker Staff App 4-Digit PIN Generator Dialog ────────
+
+function generateSecurePin4(): string {
+  const blocked = new Set(['0000', '1111', '1234', '4321', '9999']);
+  for (let i = 0; i < 10; i++) {
+    const num = Math.floor(1000 + Math.random() * 9000);
+    const str = String(num);
+    if (!blocked.has(str)) return str;
+  }
+  return '4829';
+}
+
+function WorkerPinGeneratorDialog({
+  employee,
+  open,
+  onClose,
+  onSaved,
+}: {
+  employee: Employee | null;
+  open: boolean;
+  onClose: () => void;
+  onSaved?: () => void;
+}) {
+  const [pin, setPin] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [savedPin, setSavedPin] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open && employee) {
+      setPin(generateSecurePin4());
+      setSavedPin(null);
+    }
+  }, [open, employee]);
+
+  if (!employee) return null;
+
+  const hasExistingPin = Boolean((employee as any).pin_updated_at || (employee as any).pin_hash);
+  const cleanPhone10 = (employee.phone || '').replace(/\D/g, '').slice(-10);
+
+  const handleSavePin = async () => {
+    if (!/^\d{4}$/.test(pin)) {
+      toast.error('Please enter a valid 4-digit numeric PIN.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const { data, error } = await supabase.rpc('set_worker_pin', {
+        p_employee_id: employee.id,
+        p_pin: pin,
+      });
+      if (error) throw error;
+      if (!data?.success) {
+        toast.error(data?.error || 'Could not save PIN.');
+        return;
+      }
+      setSavedPin(pin);
+      toast.success(`4-digit Staff App PIN saved for ${employee.full_name}!`);
+      onSaved?.();
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to save worker PIN.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const loginInfoText = [
+    `99 Care Staff App Login Details`,
+    `Name: ${employee.full_name}`,
+    employee.employee_id ? `Staff ID: ${employee.employee_id}` : '',
+    cleanPhone10 ? `Mobile: ${cleanPhone10}` : '',
+    `4-Digit PIN: ${savedPin || pin}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-md rounded-2xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+            <div className="w-8 h-8 rounded-xl bg-teal-50 text-[#0F766E] flex items-center justify-center">
+              <KeyRound className="w-4 h-4" />
+            </div>
+            Staff App PIN Generator
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="space-y-4 py-2">
+          <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div className="flex items-center gap-3 min-w-0">
+              <Avatar className="w-10 h-10 border border-slate-200 shrink-0">
+                {employee.photo_url && <AvatarImage src={employee.photo_url} alt={employee.full_name} className="object-cover" />}
+                <AvatarFallback className="bg-primary text-white text-xs font-bold">
+                  {getInitials(employee.full_name)}
+                </AvatarFallback>
+              </Avatar>
+              <div className="min-w-0">
+                <p className="font-bold text-sm text-slate-900 truncate">{employee.full_name}</p>
+                <p className="text-[11px] text-slate-500 font-mono">
+                  {employee.employee_id || 'No ID'} {cleanPhone10 ? `• ${cleanPhone10}` : ''}
+                </p>
+              </div>
+            </div>
+            <span
+              className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full shrink-0 border ${
+                hasExistingPin
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border-amber-200'
+              }`}
+            >
+              {hasExistingPin ? 'PIN Active' : 'Not Set'}
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                4-Digit Login PIN
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setPin(generateSecurePin4());
+                  setSavedPin(null);
+                }}
+                className="text-xs font-bold text-[#0F766E] hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <Shuffle className="w-3.5 h-3.5" /> Random PIN
+              </button>
+            </div>
+            <Input
+              type="text"
+              inputMode="numeric"
+              maxLength={4}
+              value={pin}
+              onChange={(e) => {
+                setPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                setSavedPin(null);
+              }}
+              placeholder="e.g. 4829"
+              className="text-center text-2xl font-mono font-extrabold tracking-[0.5em] h-12 rounded-xl"
+            />
+            <p className="text-[11px] text-slate-500">
+              Stored securely hashed in Supabase (`set_worker_pin`). Share the 4-digit PIN below before closing.
+            </p>
+          </div>
+
+          {savedPin && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-extrabold text-emerald-800 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4" /> PIN Active: <span className="font-mono text-base">{savedPin}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(loginInfoText);
+                    toast.success('Login credentials copied');
+                  }}
+                  className="text-[11px] font-bold text-emerald-800 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Copy Details
+                </button>
+              </div>
+              {cleanPhone10 && (
+                <a
+                  href={`https://wa.me/91${cleanPhone10}?text=${encodeURIComponent(loginInfoText)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  <MessageCircle className="w-4 h-4" /> Send PIN on WhatsApp ({cleanPhone10})
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={onClose}>
+            Close
+          </Button>
+          <Button
+            onClick={handleSavePin}
+            disabled={saving || pin.length !== 4}
+            className="bg-[#1AA6A8] hover:bg-[#148B8D] text-white font-bold gap-1.5"
+          >
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+            {savedPin ? 'Update PIN' : 'Generate & Save PIN'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ── Staff Details Dialog ──────────────────────────────────
 
-function StaffDetailsDialog({ employee, open, onClose }: { employee: Employee | null; open: boolean; onClose: () => void }) {
+function StaffDetailsDialog({
+  employee,
+  open,
+  onClose,
+  onGeneratePin,
+}: {
+  employee: Employee | null;
+  open: boolean;
+  onClose: () => void;
+  onGeneratePin?: (emp: Employee) => void;
+}) {
   const { canViewPhoneNumbers } = useAuth();
   const [docs, setDocs] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1316,7 +1522,17 @@ function StaffDetailsDialog({ employee, open, onClose }: { employee: Employee | 
             </div>
           </div>
 
-          <div className="mt-8 pt-6 border-t border-slate-100 flex justify-end">
+          <div className="mt-8 pt-6 border-t border-slate-100 flex justify-end gap-2.5">
+            {onGeneratePin && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => onGeneratePin(employee)}
+                className="px-5 border-teal-200 bg-teal-50 text-[#0F766E] hover:bg-teal-100 font-bold rounded-xl gap-1.5"
+              >
+                <KeyRound className="w-4 h-4" /> Staff App PIN
+              </Button>
+            )}
             <Button onClick={onClose} className="px-8 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl transition-all shadow-lg shadow-slate-200">
               Close Record
             </Button>
@@ -1329,10 +1545,11 @@ function StaffDetailsDialog({ employee, open, onClose }: { employee: Employee | 
 
 // ── Available Workers Tab ─────────────────────────────────
 
-function AvailableWorkersTab({ onAssign, onPreview, onViewDetails }: {
+function AvailableWorkersTab({ onAssign, onPreview, onViewDetails, onGeneratePin }: {
   onAssign: (emp: Employee) => void;
   onPreview: (emp: Employee) => void;
   onViewDetails: (emp: Employee) => void;
+  onGeneratePin: (emp: Employee) => void;
 }) {
   const [editEmployee, setEditEmployee] = useState<Employee | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -1631,9 +1848,12 @@ function AvailableWorkersTab({ onAssign, onPreview, onViewDetails }: {
                               <MoreVertical className="w-4 h-4" />
                             </button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-44">
+                          <DropdownMenuContent align="end" className="w-48">
                             <DropdownMenuItem onClick={() => onViewDetails(emp)} className="gap-2 text-xs">
                               <Shield className="w-3.5 h-3.5" /> Full Profile
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => onGeneratePin(emp)} className="gap-2 text-xs text-[#0F766E] font-semibold">
+                              <KeyRound className="w-3.5 h-3.5" /> Generate Staff PIN
                             </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => onPreview(emp)} className="gap-2 text-xs">
                               <FileText className="w-3.5 h-3.5" /> Preview ID Card
@@ -1692,9 +1912,12 @@ function AvailableWorkersTab({ onAssign, onPreview, onViewDetails }: {
                           <MoreVertical className="w-4 h-4" />
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-44">
+                      <DropdownMenuContent align="end" className="w-48">
                         <DropdownMenuItem onClick={() => onViewDetails(emp)} className="gap-2 text-xs">
                           <Shield className="w-3.5 h-3.5" /> Full Profile
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => onGeneratePin(emp)} className="gap-2 text-xs text-[#0F766E] font-semibold">
+                          <KeyRound className="w-3.5 h-3.5" /> Generate Staff PIN
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => onPreview(emp)} className="gap-2 text-xs">
                           <FileText className="w-3.5 h-3.5" /> Preview ID Card
@@ -1856,7 +2079,7 @@ function AvailableWorkersTab({ onAssign, onPreview, onViewDetails }: {
 
 // ── Active Assignments Tab ─────────────────────────────────
 
-function ActiveAssignmentsTab({ onPreview }: { onPreview: (emp: Employee) => void }) {
+function ActiveAssignmentsTab({ onPreview, onGeneratePin }: { onPreview: (emp: Employee) => void; onGeneratePin: (emp: Employee) => void }) {
   const [assignments, setAssignments] = useState<ActiveAssignment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [resending, setResending] = useState<string | null>(null);
@@ -2089,6 +2312,10 @@ function ActiveAssignmentsTab({ onPreview }: { onPreview: (emp: Employee) => voi
                       </td>
                       <td className="px-5 py-4">
                         <div className="flex items-center gap-2">
+                          <Button size="sm" variant="ghost" className="h-8 px-3 text-xs bg-teal-50 text-[#0F766E] hover:bg-teal-100 font-bold gap-1.5 rounded-xl border border-teal-200 cursor-pointer"
+                            onClick={() => onGeneratePin(a.employee)}>
+                            <KeyRound className="w-3 h-3" /> App PIN
+                          </Button>
                           <Button size="sm" variant="ghost" className="h-8 px-3 text-xs bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-bold gap-1.5 rounded-xl border border-emerald-100 cursor-pointer"
                             onClick={() => onPreview(a.employee)}>
                             <Shield className="w-3 h-3" /> ID Card
@@ -2114,9 +2341,10 @@ function ActiveAssignmentsTab({ onPreview }: { onPreview: (emp: Employee) => voi
 
 // ── All Employees Tab ─────────────────────────────────────
 
-function AllEmployeesTab({ onPreview, onViewDetails, refreshTrigger }: { 
+function AllEmployeesTab({ onPreview, onViewDetails, onGeneratePin, refreshTrigger }: { 
   onPreview: (emp: Employee) => void; 
   onViewDetails: (emp: Employee) => void;
+  onGeneratePin: (emp: Employee) => void;
   refreshTrigger: number; 
 }) {
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -2322,6 +2550,10 @@ function AllEmployeesTab({ onPreview, onViewDetails, refreshTrigger }: {
                       </td>
                       <td className="px-6 py-5" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-2">
+                           <Button size="sm" variant="ghost" className="h-8 px-3 text-[10px] font-black uppercase tracking-wider bg-teal-50 text-[#0F766E] hover:bg-teal-100 rounded-xl transition-all border border-teal-200"
+                            onClick={() => onGeneratePin(emp)}>
+                            <KeyRound className="w-3 h-3 mr-1" /> PIN
+                           </Button>
                            <Button size="sm" variant="ghost" className="h-8 px-3 text-[10px] font-black uppercase tracking-wider bg-slate-50 text-slate-600 hover:bg-primary/5 hover:text-primary rounded-xl transition-all border border-slate-100"
                             onClick={() => onPreview(emp)}>
                             <ExternalLink className="w-3 h-3 mr-1.5" /> ID Card
@@ -2628,6 +2860,7 @@ export default function WorkerAllocation({ isEmbedded = false }: WorkerAllocatio
   const [assignEmployee, setAssignEmployee] = useState<Employee | null>(null);
   const [previewEmployee, setPreviewEmployee] = useState<Employee | null>(null);
   const [detailsEmployee, setDetailsEmployee] = useState<Employee | null>(null);
+  const [pinEmployee, setPinEmployee] = useState<Employee | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
 
@@ -2729,17 +2962,22 @@ export default function WorkerAllocation({ isEmbedded = false }: WorkerAllocatio
             onAssign={emp => setAssignEmployee(emp)}
             onPreview={emp => setPreviewEmployee(emp)}
             onViewDetails={emp => setDetailsEmployee(emp)}
+            onGeneratePin={emp => setPinEmployee(emp)}
           />
         </TabsContent>
 
         <TabsContent value="assignments">
-          <ActiveAssignmentsTab onPreview={emp => setPreviewEmployee(emp)} />
+          <ActiveAssignmentsTab
+            onPreview={emp => setPreviewEmployee(emp)}
+            onGeneratePin={emp => setPinEmployee(emp)}
+          />
         </TabsContent>
 
         <TabsContent value="all">
           <AllEmployeesTab 
             onPreview={emp => setPreviewEmployee(emp)} 
             onViewDetails={emp => setDetailsEmployee(emp)}
+            onGeneratePin={emp => setPinEmployee(emp)}
             refreshTrigger={refreshTrigger} 
           />
         </TabsContent>
@@ -2771,6 +3009,13 @@ export default function WorkerAllocation({ isEmbedded = false }: WorkerAllocatio
         employee={detailsEmployee}
         open={!!detailsEmployee}
         onClose={() => setDetailsEmployee(null)}
+        onGeneratePin={(emp) => setPinEmployee(emp)}
+      />
+      <WorkerPinGeneratorDialog
+        employee={pinEmployee}
+        open={!!pinEmployee}
+        onClose={() => setPinEmployee(null)}
+        onSaved={() => setRefreshTrigger(t => t + 1)}
       />
     </div>
   );

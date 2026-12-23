@@ -9,6 +9,7 @@ import { useConversation } from '@elevenlabs/react';
 import { MOCK_WORKERS } from '../data/mockWorkers';
 import { assignWorkerToClient, releaseWorkerByClientId } from '../services/assignmentService';
 import { SendQuotationModal } from './components/SendQuotationModal';
+import { ClientServiceRequestsPanel } from './components/ClientServiceRequestsPanel';
 import { CARE_SERVICES } from '../constants/services';
 import PayslipGenerator from '../components/hr/PayslipGenerator';
 import { recordServiceInvoice, endService } from '../services/serviceLifecycle';
@@ -209,9 +210,32 @@ const isRetryableGreetingError = (error?: string | null) => {
 };
 
 export default function CRM() {
-    const [activeTab, setActiveTab] = useState<'pipeline' | 'clients' | 'automations' | 'voice' | 'trash'>(() => {
+    const [activeTab, setActiveTab] = useState<'pipeline' | 'clients' | 'requests' | 'automations' | 'voice' | 'trash'>(() => {
         return (localStorage.getItem('crmActiveTab') as any) || 'pipeline';
     });
+    const [pendingClientRequestsCount, setPendingClientRequestsCount] = useState<number>(0);
+
+    useEffect(() => {
+        let mounted = true;
+        const loadPendingCount = async () => {
+            const { count } = await supabase
+                .from('client_service_requests')
+                .select('*', { count: 'exact', head: true })
+                .eq('status', 'pending');
+            if (mounted && typeof count === 'number') setPendingClientRequestsCount(count);
+        };
+        loadPendingCount();
+        const ch = supabase
+            .channel('crm-requests-badge')
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'client_service_requests' }, () => {
+                loadPendingCount();
+            })
+            .subscribe();
+        return () => {
+            mounted = false;
+            supabase.removeChannel(ch);
+        };
+    }, []);
 
     useEffect(() => {
         localStorage.setItem('crmActiveTab', activeTab);
@@ -5998,6 +6022,17 @@ export default function CRM() {
                             </span>
                         </button>
                         <button
+                            onClick={() => setActiveTab('requests')}
+                            className={`px-3 sm:px-5 py-2 sm:py-2.5 rounded-lg sm:rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 whitespace-nowrap flex items-center gap-1.5 ${activeTab === 'requests' ? 'bg-white text-primary shadow-lg scale-105' : 'text-slate-500 hover:text-slate-900'}`}
+                        >
+                            <span>Requests</span>
+                            {pendingClientRequestsCount > 0 && (
+                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${activeTab === 'requests' ? 'bg-amber-500 text-white' : 'bg-amber-100 text-amber-800 animate-pulse'}`}>
+                                    {pendingClientRequestsCount}
+                                </span>
+                            )}
+                        </button>
+                        <button
                             onClick={() => setActiveTab('automations')}
                             className={`px-3 sm:px-5 py-2 sm:py-2.5 rounded-lg sm:rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 whitespace-nowrap ${activeTab === 'automations' ? 'bg-white text-primary shadow-lg scale-105' : 'text-slate-500 hover:text-slate-900'}`}
                         >
@@ -7451,6 +7486,20 @@ export default function CRM() {
                         )}
                     </div>
                 </div>
+            )}
+            {activeTab === 'requests' && (
+                <ClientServiceRequestsPanel
+                    onPendingCountChange={setPendingClientRequestsCount}
+                    onOpenClient={(clientId) => {
+                        const match = leads.find((l) => l.id === clientId);
+                        if (match) {
+                            setActiveTab('clients');
+                            setSelectedInspectorLead(match);
+                        } else {
+                            navigate('/admin/clients');
+                        }
+                    }}
+                />
             )}
             {activeTab === 'voice' && (
                 /* Voice AI Dashboard View */
