@@ -11,7 +11,7 @@ export default function PrivacyPolicyPage() {
       <SEOMeta
         title="Privacy Policy | 99 Care Home Healthcare"
         description="Read our privacy policy to understand how 99 Care handles your personal information with respect and care."
-        canonical="https://99care.org/privacy"
+        canonical="https://www.99care.org/privacy"
       />
       <div className="w-full">
         {/* HERO SECTION */}

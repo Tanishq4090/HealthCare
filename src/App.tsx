@@ -46,6 +46,8 @@ function AppMeta() {
     // Ensure admin/private portal pages and OS domains NEVER get indexed by search engines
     if (typeof document === 'undefined') return;
 
+    const host = window.location.hostname.toLowerCase();
+    const isStagingHost = host.startsWith('staging.') || host.endsWith('.vercel.app');
     const isAdminOrPrivatePath =
       location.pathname.startsWith('/admin') ||
       location.pathname === '/login' ||
@@ -53,7 +55,7 @@ function AppMeta() {
       location.pathname.startsWith('/duty') ||
       location.pathname.startsWith('/id-card');
 
-    const shouldNoIndex = mode === 'os' || isAdminOrPrivatePath;
+    const shouldNoIndex = mode === 'os' || isStagingHost || isAdminOrPrivatePath;
 
     // Set page title accordingly
     if (mode === 'os' || location.pathname.startsWith('/admin')) {
@@ -70,8 +72,8 @@ function AppMeta() {
         document.head.appendChild(meta);
       }
       meta.setAttribute('content', 'noindex,nofollow,noarchive');
-    } else if (meta) {
-      meta.remove();
+    } else if (meta && meta.getAttribute('content')?.includes('noindex')) {
+      meta.setAttribute('content', 'index, follow');
     }
   }, [mode, location.pathname]);
 
@@ -236,18 +238,35 @@ const queryClient = new QueryClient({
 
 import { AnalyticsProvider } from './components/AnalyticsProvider';
 
+export function AppShell() {
+  return (
+    <AnalyticsProvider>
+      <AuthProvider>
+        <ScrollToTop />
+        <AppMeta />
+        <Toaster position="bottom-right" theme="light" closeButton />
+        <AppContent />
+      </AuthProvider>
+    </AnalyticsProvider>
+  );
+}
+
+export function createAppQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 1000 * 60 * 5, // 5 minutes
+        retry: 1,
+      },
+    },
+  });
+}
+
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <Router>
-        <AnalyticsProvider>
-          <AuthProvider>
-            <ScrollToTop />
-            <AppMeta />
-            <Toaster position="bottom-right" theme="light" closeButton />
-            <AppContent />
-          </AuthProvider>
-        </AnalyticsProvider>
+        <AppShell />
       </Router>
     </QueryClientProvider>
   );

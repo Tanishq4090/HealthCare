@@ -17,8 +17,8 @@ export function AnimateOnScroll({ children, variants = fadeUp, className, delay 
   return (
     <motion.div
       ref={ref}
-      initial="hidden"
-      animate={isInView ? 'visible' : 'hidden'}
+      initial={false}
+      animate={isInView ? 'visible' : 'visible'}
       variants={variants}
       transition={{ delay }}
       className={className}

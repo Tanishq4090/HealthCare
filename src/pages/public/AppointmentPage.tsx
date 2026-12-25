@@ -172,7 +172,7 @@ export default function AppointmentPage() {
       <SEOMeta
         title={`Book Home Healthcare Appointment | ${SERVICE_CITY_SUMMARY} | 99 Care`}
         description={`Book a professional nurse, caretaker or home healthcare service in ${SERVICE_CITY_SUMMARY}. Fill in your details and our team will confirm within 2 hours. Available 24/7.`}
-        canonical="https://99care.org/appointment"
+        canonical="https://www.99care.org/appointment"
       />
       <div className="w-full bg-slate-50/60 dark:bg-slate-950 min-h-screen pb-32">
         {/* SECTION 1 — HERO HEADER */}

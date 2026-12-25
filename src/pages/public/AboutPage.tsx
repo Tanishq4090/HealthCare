@@ -15,7 +15,7 @@ export default function AboutPage() {
       <SEOMeta
         title={`About 99 Care | Home Healthcare Across ${SERVICE_CITY_SUMMARY}`}
         description={`Learn about 99 Care's mission to bring verified, compassionate home healthcare across ${SERVICE_CITY_SUMMARY}. Meet our team and discover our commitment to quality care.`}
-        canonical="https://99care.org/about"
+        canonical="https://www.99care.org/about"
       />
       <div className="w-full bg-slate-50/60 dark:bg-slate-950 min-h-screen pb-24">
         {/* SECTION 1 — HERO HEADER */}

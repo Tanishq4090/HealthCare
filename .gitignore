@@ -10,6 +10,7 @@ frontend/.env
 dist/
 dist-os/
 dist-public/
+dist-ssr/
 
 # Generated reports and temporary workspaces
 report/

@@ -3,7 +3,37 @@
   "outputDirectory": "dist-public",
   "installCommand": "npm install --prefer-offline --legacy-peer-deps",
   "framework": "vite",
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "redirects": [
+    {
+      "source": "/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "99care.org"
+        }
+      ],
+      "destination": "https://www.99care.org/$1",
+      "permanent": true
+    }
+  ],
   "headers": [
+    {
+      "source": "/(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "staging.99care.org"
+        }
+      ],
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow, noarchive"
+        }
+      ]
+    },
     {
       "source": "/admin(.*)",
       "headers": [
@@ -24,6 +54,26 @@
     }
   ],
   "rewrites": [
+    {
+      "source": "/admin(.*)",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/login",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/duty/(.*)",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/id-card/(.*)",
+      "destination": "/app-shell.html"
+    },
+    {
+      "source": "/client/confirm-staff/(.*)",
+      "destination": "/app-shell.html"
+    },
     {
       "source": "/(.*)",
       "destination": "/index.html"

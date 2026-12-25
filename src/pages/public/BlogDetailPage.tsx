@@ -28,15 +28,15 @@ export default function BlogDetailPage() {
       <SEOMeta 
         title={`${blog.title} | 99 Care Healthcare Blog`}
         description={blog.excerpt}
-        canonical={`https://99care.org/blog/${blog.slug}`}
-        ogImage={`https://99care.org${blog.image}`}
+        canonical={`https://www.99care.org/blog/${blog.slug}`}
+        ogImage={`https://www.99care.org${blog.image}`}
         ogType="article"
         jsonLd={{
           "@context": "https://schema.org",
           "@type": "BlogPosting",
           "headline": blog.title,
           "description": blog.excerpt,
-          "image": `https://99care.org${blog.image}`,
+          "image": `https://www.99care.org${blog.image}`,
           "author": {
             "@type": "Person",
             "name": blog.author || "99 Care Healthcare Team"
@@ -46,11 +46,11 @@ export default function BlogDetailPage() {
             "name": "99 Care",
             "logo": {
               "@type": "ImageObject",
-              "url": "https://99care.org/99care-logo.png"
+              "url": "https://www.99care.org/99care-logo.png"
             }
           },
           "datePublished": blog.date,
-          "mainEntityOfPage": `https://99care.org/blog/${blog.slug}`
+          "mainEntityOfPage": `https://www.99care.org/blog/${blog.slug}`
         }}
       />
       <div className="w-full bg-slate-50/60 dark:bg-slate-950 min-h-screen pb-32">

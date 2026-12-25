@@ -98,7 +98,7 @@ export default function TermsPage() {
       <SEOMeta
         title="Terms & Conditions | 99 Care Home Healthcare"
         description="Review the terms and conditions for using 99 Care services and our website."
-        canonical="https://99care.org/terms"
+        canonical="https://www.99care.org/terms"
       />
       <div className="w-full">
         {/* HERO SECTION */}

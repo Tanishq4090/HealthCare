@@ -7,7 +7,7 @@ import { staggerContainer, staggerItem, fadeUp } from '@/lib/animations';
 import { PageTransition } from '@/components/PageTransition';
 import { GradientButton } from '@/components/ui/gradient-button';
 import { services } from '@/data/services';
-import { SERVICE_LOCATIONS, SERVICE_CITY_SUMMARY, SERVICE_AREA_SCHEMA } from '@/data/locations';
+import { SERVICE_LOCATIONS, SERVICE_CITY_SUMMARY, SERVICE_AREA_SCHEMA, SITE_URL } from '@/data/locations';
 import { SEOMeta } from '@/components/SEOMeta';
 import { BrandEmblem } from '@/components/ui/BrandEmblem';
 
@@ -48,15 +48,15 @@ export default function HomePage() {
       <SEOMeta
         title="Premier Home Healthcare Services in Surat, Vadodara, Anand, Vapi & Valsad | 99 Care"
         description={`99 Care provides trusted home healthcare services across ${SERVICE_CITY_SUMMARY}, including professional nursing care, patient care, elderly care, and personalized medical support at home.`}
-        canonical="https://99care.org"
+        canonical={`${SITE_URL}/`}
         jsonLd={{
           "@context": "https://schema.org",
           "@type": ["LocalBusiness", "MedicalBusiness"],
           "name": "99 Care — Home Healthcare Services",
           "alternateName": "99 Care",
-          "url": "https://99care.org",
-          "logo": "https://99care.org/99care-logo.png",
-          "image": "https://99care.org/99care-logo.png",
+          "url": `${SITE_URL}/`,
+          "logo": `${SITE_URL}/99care-logo.png`,
+          "image": `${SITE_URL}/99care-logo.png`,
           "description": `Professional home healthcare services across ${SERVICE_CITY_SUMMARY}. Wound care, nursing at home, injection services, maternity care, newborn care, and elderly caretaker services available 24/7.`,
           "telephone": "+919016116564",
           "email": "99careforyou@gmail.com",
@@ -107,7 +107,7 @@ export default function HomePage() {
         
         <motion.div style={{ y: heroY, opacity: heroOpacity }} className="max-w-4xl mx-auto flex flex-col items-center">
           <motion.span 
-            initial={{ opacity: 0 }}
+            initial={false}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1], delay: 0 }}
             className="text-brand-blue dark:text-brand-blue text-xs font-bold uppercase tracking-[0.2em] mb-8 bg-brand-blue-light/50 dark:bg-brand-blue/20 px-4 py-1.5 rounded-full border border-brand-blue/20 dark:border-brand-blue/40 flex items-center gap-2"
@@ -117,14 +117,14 @@ export default function HomePage() {
           
           <h1 className="text-5xl md:text-7xl font-extrabold text-gray-900 dark:text-white tracking-tight leading-[1.1] mb-6 overflow-hidden">
             <motion.div
-              initial={{ opacity: 0, y: 40 }}
+              initial={false}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1], delay: 0.1 }}
             >
               Healthcare That Comes <br className="hidden md:block" />
             </motion.div>
             <motion.div
-              initial={{ opacity: 0, y: 40 }}
+              initial={false}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1], delay: 0.2 }}
             >
@@ -133,7 +133,7 @@ export default function HomePage() {
           </h1>
           
           <motion.p 
-            initial={{ opacity: 0 }}
+            initial={false}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1], delay: 0.35 }}
             className="text-lg md:text-xl text-gray-500 dark:text-gray-400 font-light max-w-2xl mb-6"
@@ -142,7 +142,7 @@ export default function HomePage() {
           </motion.p>
 
           <motion.div
-            initial={{ opacity: 0, y: 8 }}
+            initial={false}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1], delay: 0.4 }}
             className="flex items-center justify-center flex-wrap gap-2 mb-10 text-xs font-semibold text-gray-600 dark:text-gray-300"
@@ -162,7 +162,7 @@ export default function HomePage() {
           </motion.div>
           
           <motion.div 
-            initial={{ opacity: 0, scale: 0.9 }}
+            initial={false}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1], delay: 0.45 }}
             className="flex flex-col sm:flex-row items-center gap-4 mb-16 w-full sm:w-auto"
@@ -192,7 +192,7 @@ export default function HomePage() {
           </motion.div>
           
           <motion.div 
-            initial={{ opacity: 0 }}
+            initial={false}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1], delay: 0.6 }}
             className="flex justify-center items-center flex-wrap gap-x-6 gap-y-3 text-xs text-gray-400 dark:text-gray-500 font-medium"

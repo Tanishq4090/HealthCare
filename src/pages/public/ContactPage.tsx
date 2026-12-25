@@ -130,7 +130,7 @@ export default function ContactPage() {
       <SEOMeta
         title={`Contact 99 Care | Home Healthcare in ${SERVICE_CITY_SUMMARY} — +91 9016 116 564`}
         description={`Contact 99 Care for home nursing, caretaker, and healthcare services across ${SERVICE_CITY_SUMMARY}. Call, WhatsApp, or fill out the form. We respond within 2 hours.`}
-        canonical="https://99care.org/contact"
+        canonical="https://www.99care.org/contact"
         jsonLd={{
           "@context": "https://schema.org",
           "@type": "ContactPage",

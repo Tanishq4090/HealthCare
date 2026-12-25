@@ -7,4 +7,4 @@ Disallow: /id-card/
 Disallow: /client/confirm-staff/
 Allow: /
 
-Sitemap: https://99care.org/sitemap.xml
+Sitemap: https://www.99care.org/sitemap.xml

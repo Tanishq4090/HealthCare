@@ -74,7 +74,7 @@ export default function ServicesPage() {
       <SEOMeta
         title="Premier Home Care Services | 99 Care"
         description={`Browse all home healthcare services available across ${SERVICE_CITY_SUMMARY}: nursing, wound care, injection at home, maternity care, newborn care, old age care, and caretaker services.`}
-        canonical="https://99care.org/services"
+        canonical="https://www.99care.org/services"
       />
       <div className="w-full bg-slate-50/60 dark:bg-slate-950 pb-32 min-h-screen">
         {/* SECTION 1 — HERO */}

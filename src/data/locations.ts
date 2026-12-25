@@ -1,3 +1,5 @@
+export const SITE_URL = 'https://www.99care.org';
+
 export interface ServiceLocation {
   name: string;
   selectValue: string;

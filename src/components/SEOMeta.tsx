@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { createContext, useContext, useEffect } from 'react';
+import { SITE_URL } from '@/data/locations';
 
-interface SEOMetaProps {
+export interface SEOMetaProps {
   title: string;
   description: string;
   canonical?: string;
@@ -9,23 +10,28 @@ interface SEOMetaProps {
   jsonLd?: Record<string, any>;
 }
 
+export const SEOCollectorContext = createContext<((data: SEOMetaProps) => void) | null>(null);
+
 /**
  * Enterprise SEO & Metadata component.
- * Dynamically manages document head title, meta tags, OpenGraph, Twitter cards, canonical link, and JSON-LD structured data.
+ * Collects metadata during SSR pre-rendering and dynamically manages document head tags during SPA navigation.
  */
 export function SEOMeta({
   title,
   description,
-  canonical = 'https://99care.org',
-  ogImage = 'https://99care.org/99care-logo.png',
+  canonical = `${SITE_URL}/`,
+  ogImage = `${SITE_URL}/99care-logo.png`,
   ogType = 'website',
   jsonLd
 }: SEOMetaProps) {
+  const collectSeo = useContext(SEOCollectorContext);
+  if (collectSeo) {
+    collectSeo({ title, description, canonical, ogImage, ogType, jsonLd });
+  }
+
   useEffect(() => {
-    // Title
     document.title = title;
 
-    // Helper function to set or create meta element
     const setMeta = (selector: string, attrName: string, attrVal: string, content: string) => {
       let el = document.querySelector<HTMLMetaElement>(selector);
       if (!el) {
@@ -49,8 +55,9 @@ export function SEOMeta({
 
     // Twitter Card Meta Tags
     setMeta('meta[name="twitter:card"]', 'name', 'twitter:card', 'summary_large_image');
-    setMeta('meta[name="twitter:title"]', 'name', 'twitter:title', title);
-    setMeta('meta[name="twitter:description"]', 'name', 'twitter:description', description);
+    setMeta('meta[property="twitter:url"]', 'property', 'twitter:url', canonical);
+    setMeta('meta[property="twitter:title"]', 'property', 'twitter:title', title);
+    setMeta('meta[property="twitter:description"]', 'property', 'twitter:description', description);
     setMeta('meta[name="twitter:image"]', 'name', 'twitter:image', ogImage);
 
     // Canonical link
@@ -62,19 +69,25 @@ export function SEOMeta({
     }
     link.href = canonical;
 
-    // JSON-LD Structured Data
+    // JSON-LD Structured Data (replace existing page script cleanly)
     let script: HTMLScriptElement | null = null;
     if (jsonLd) {
-      script = document.createElement('script');
-      script.type = 'application/ld+json';
-      script.id = 'page-json-ld';
-      script.text = JSON.stringify(jsonLd);
-      document.head.appendChild(script);
+      const staleDefault = document.getElementById('default-json-ld');
+      if (staleDefault) staleDefault.remove();
+
+      const existingPageLd = document.getElementById('page-json-ld') as HTMLScriptElement | null;
+      if (existingPageLd) {
+        existingPageLd.text = JSON.stringify(jsonLd);
+      } else {
+        script = document.createElement('script');
+        script.type = 'application/ld+json';
+        script.id = 'page-json-ld';
+        script.text = JSON.stringify(jsonLd);
+        document.head.appendChild(script);
+      }
     }
 
-    // Cleanup on page unmount
     return () => {
-      document.title = '99 Care — Premier Home Healthcare Services';
       if (script && document.head.contains(script)) {
         document.head.removeChild(script);
       }

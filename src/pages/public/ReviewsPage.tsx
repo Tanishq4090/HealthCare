@@ -124,7 +124,7 @@ export default function ReviewsPage() {
       <SEOMeta
         title="Patient Reviews & Ratings | 99 Care Home Healthcare"
         description="Read authentic, verified Google reviews and testimonials from families who trust 99 Care for professional home nursing, elderly care, and baby care services."
-        canonical="https://99care.org/reviews"
+        canonical="https://www.99care.org/reviews"
       />
       <div className="w-full bg-slate-50/60 dark:bg-slate-950 min-h-screen pb-32">
         {/* SECTION 1 — HERO HEADER */}

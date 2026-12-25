@@ -6,7 +6,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 import { ViteImageOptimizer } from 'vite-plugin-image-optimizer'
 
 // https://vite.dev/config/
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, isSsrBuild }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const appModeRaw = process.env.VITE_APP_MODE ?? env.VITE_APP_MODE;
   const appMode = appModeRaw === 'os' ? 'os' : 'public';
@@ -76,11 +76,11 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_APP_MODE': JSON.stringify(appMode),
     },
     build: {
-      outDir: appMode === 'os' ? 'dist-os' : 'dist-public',
+      outDir: isSsrBuild ? 'dist-ssr' : (appMode === 'os' ? 'dist-os' : 'dist-public'),
       emptyOutDir: true,
-      sourcemap: true, minify: false,
-      cssCodeSplit: true,
-      rollupOptions: {
+      sourcemap: !isSsrBuild, minify: false,
+      cssCodeSplit: !isSsrBuild,
+      rollupOptions: isSsrBuild ? {} : {
         output: {
           manualChunks: (id) => {
             // Only split out heavy PDF libs, let Vite handle React & charts automatically to prevent circular chunk errors
@@ -92,9 +92,9 @@ export default defineConfig(({ mode }) => {
       },
     },
     plugins: [
-      inspectAttr(),
+      !isSsrBuild && inspectAttr(),
       react(),
-      ViteImageOptimizer({
+      !isSsrBuild && ViteImageOptimizer({
         // Compress PNGs/JPEGs — SVG optimization disabled (svgo not in lockfile)
         png: { quality: 82 },
         jpeg: { quality: 82 },
@@ -102,7 +102,7 @@ export default defineConfig(({ mode }) => {
         webp: { lossless: false, quality: 82 },
         logStats: true,
       }),
-      VitePWA({
+      !isSsrBuild && VitePWA({
         registerType: 'autoUpdate',
         includeAssets: ['favicon.ico', 'apple-touch-icon.png'],
         manifest: pwaManifest as any,
@@ -129,7 +129,7 @@ export default defineConfig(({ mode }) => {
           ],
         },
       }),
-    ],
+    ].filter(Boolean),
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),
