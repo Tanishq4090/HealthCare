@@ -143,7 +143,8 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
   // Active customizable period inputs
   const [startDateStr, setStartDateStr] = useState<string>(() => format(defaultNextStartDate, 'yyyy-MM-dd'));
   const [endDateStr, setEndDateStr] = useState<string>(() => format(assignmentEndDate, 'yyyy-MM-dd'));
-  const [advanceAmount, setAdvanceAmount] = useState((assignment.advance_paid || 0).toString());
+  const [advanceAmount, setAdvanceAmount] = useState('0');
+  const lastAdvanceSyncKeyRef = useRef<string>('');
 
   // Update starting date when pastPayrolls finishes initial load if user hasn't changed it
   useEffect(() => {
@@ -236,6 +237,23 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
       return pStart === s && pEnd === e;
     });
   }, [pastPayrolls, safeStartDate, safeEndDate, isNothingToPayInRange]);
+
+  // Sync advance deduction per slice without re-applying already-deducted assignment advance
+  useEffect(() => {
+    const s = format(safeStartDate, 'yyyy-MM-dd');
+    const e = format(safeEndDate, 'yyyy-MM-dd');
+    const syncKey = `${s}_${e}_${matchingExistingPayroll?.id || 'new'}_${pastPayrolls.length}`;
+    if (lastAdvanceSyncKeyRef.current === syncKey) return;
+    lastAdvanceSyncKeyRef.current = syncKey;
+
+    if (matchingExistingPayroll) {
+      setAdvanceAmount(String(Number(matchingExistingPayroll.advance_amount || 0)));
+    } else {
+      const alreadyDeducted = pastPayrolls.reduce((sum, p) => sum + Number(p.advance_amount || 0), 0);
+      const remainingAdvance = Math.max(0, Number(assignment.advance_paid || 0) - alreadyDeducted);
+      setAdvanceAmount(String(remainingAdvance));
+    }
+  }, [safeStartDate, safeEndDate, matchingExistingPayroll, pastPayrolls, assignment.advance_paid]);
 
   const attendanceReqRef = useRef(0);
 
@@ -675,13 +693,16 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
       if (error) throw error;
     }
 
+    let cumulativeAdvanceDeducted = advanceDeduction;
     if (isPaid) {
       const { data: workerPayrolls } = await supabase
         .from('payroll')
         .select('*')
         .eq('worker_id', assignment.employee_id);
       if (workerPayrolls && workerPayrolls.length > 0) {
-        await syncCoveredPendingPayrolls(filterRelatedPayrolls(workerPayrolls), {
+        const scoped = filterRelatedPayrolls(workerPayrolls);
+        cumulativeAdvanceDeducted = scoped.reduce((sum, p) => sum + Number(p.advance_amount || 0), 0);
+        await syncCoveredPendingPayrolls(scoped, {
           fallbackDailyRate: dailyRate,
         });
       }
@@ -689,7 +710,7 @@ export default function PayslipGenerator({ assignment, onClose, onGenerated, aut
 
     await supabase.from('worker_assignments').update({
       payslip_generated: true,
-      advance_paid: advanceDeduction,
+      advance_paid: Math.max(Number(assignment.advance_paid || 0), cumulativeAdvanceDeducted),
     }).eq('id', assignment.id);
   };
 

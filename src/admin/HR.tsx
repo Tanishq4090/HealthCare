@@ -18,6 +18,7 @@ import {
     netFromPayrollItem,
     periodDaysInclusive,
     daysInCalendarMonth,
+    resolveWorkerDailyRate,
 } from '../utils/workerPayroll';
 import {
     markPayslipDispatched,
@@ -30,6 +31,7 @@ import {
     addDaysToISODate,
     fetchAllAttendanceLogs,
     countWorkedDaysFromAttendance,
+    summarizeAttendanceBreakdown,
 } from '../utils/payrollDispatch';
 
 export default function HR() {
@@ -392,7 +394,7 @@ export default function HR() {
                     if (!a.employee_id) return false;
 
                     const hasMatchingDbPayroll = workingPayrollData.some((p: any) => {
-                        const isSettledPaid = isSettledPayrollRecord(p) || p.type === 'slice';
+                        const isSettledPaid = isSettledPayrollRecord(p);
                         if (p.assignment_id === a.id) {
                             if (a.assignment_status === 'active' && isSettledPaid) return false;
                             return true;
@@ -506,7 +508,9 @@ export default function HR() {
                     const verifiedDays = countWorkedDaysFromAttendance(workerAttendance);
 
                     const periodDays = start ? periodDaysInclusive(start, end) : daysInCalendarMonth();
-                    const days = workerAttendance.length > 0 ? verifiedDays : (periodDays > 0 ? periodDays : 1);
+                    const days = workerAttendance.length > 0
+                        ? verifiedDays
+                        : (a.assignment_status === 'completed' ? (a.locked_days_worked ?? (periodDays > 0 ? periodDays : 0)) : 0);
 
                     const clientName = clientObj?.client_name || emp?.assigned_client || 'Unassigned';
                     const matchedService = findServiceForItem(
@@ -652,7 +656,9 @@ export default function HR() {
                     );
                 }
 
-                const asgnStatus = p.type === 'final' ? 'completed' : (matchedAsgn ? matchedAsgn.assignment_status : 'active');
+                const asgnStatus = matchedAsgn
+                    ? matchedAsgn.assignment_status
+                    : (p.type === 'final' ? 'completed' : 'active');
                 const matchedService = findServiceForItem(
                     { 
                         assignment_id: p.assignment_id || matchedAsgn?.id, 
@@ -677,7 +683,7 @@ export default function HR() {
                     service_details: matchedService || null,
                 };
 
-                const isPaidOrSettled = p.status === 'Paid' || p.status === 'Settled' || p.type === 'slice' || !!p.paid_through_date;
+                const isPaidOrSettled = isSettledPayrollRecord(p);
                 const isOngoingActive = !isPaidOrSettled && (asgnStatus === 'active' || p.type !== 'final');
                 const isUnsettled = !isPaidOrSettled && (p.status === 'Pending Payment' || p.status === 'Pending' || p.status === 'Partially Paid');
 
@@ -749,9 +755,13 @@ export default function HR() {
                                 return null;
                             }
 
-                            // Sync period boundaries with actual assignment if present (respecting paid slices)
+                            // Sync period boundaries with actual assignment if present (respecting paid slices & explicit pending slices)
                             const asgnStart = rawAsgnStart ? effectiveAsgnStart : '';
-                            const asgnEnd = effectiveEStr || (matchedAsgn?.end_date ? matchedAsgn.end_date.split('T')[0] : '');
+                            const isExplicitPendingSlice = p.type === 'slice' && p.status === 'Pending Payment' && Boolean(p.period_end);
+                            const asgnEnd = isExplicitPendingSlice
+                                ? (effectiveEStr && effectiveEStr < p.period_end.split('T')[0] ? effectiveEStr : p.period_end.split('T')[0])
+                                : (effectiveEStr || (matchedAsgn?.end_date ? matchedAsgn.end_date.split('T')[0] : ''));
+                            const shouldMarkFinal = matchedAsgn?.assignment_status === 'completed' || Boolean(matchedAsgn?.end_date);
                             let updatedStart = p.period_start;
                             let updatedEnd = p.period_end;
                             let datesChanged = false;
@@ -763,7 +773,7 @@ export default function HR() {
                             if (asgnEnd && (!updatedEnd || updatedEnd !== asgnEnd)) {
                                 updatedEnd = asgnEnd;
                                 datesChanged = true;
-                            } else if (!asgnEnd && isOngoingActive && workerAttendance.length > 0) {
+                            } else if (!asgnEnd && isOngoingActive && workerAttendance.length > 0 && !isExplicitPendingSlice) {
                                 const maxDutyDate = workerAttendance.reduce((max, s) => (s.duty_date && s.duty_date > max ? s.duty_date : max), '');
                                 if (maxDutyDate && (!updatedEnd || maxDutyDate > updatedEnd)) {
                                     updatedEnd = maxDutyDate;
@@ -772,10 +782,17 @@ export default function HR() {
                             }
 
                             if (verifiedDays !== p.days_worked || datesChanged) {
-                                const newTotal = verifiedDays * (p.daily_rate || 800);
+                                const empRecord = (employeeData || []).find((e: any) => e.id === empId);
+                                const resolvedFallbackRate = resolveWorkerDailyRate({
+                                    rate_10hr: empRecord?.rate_10hr,
+                                    rate_24hr: empRecord?.rate_24hr,
+                                    hoursPerDay: matchedAsgn?.hours_per_day ?? matchedService?.hours_per_day ?? 10,
+                                }) || 800;
+                                const effectiveDailyRate = Number(p.daily_rate || resolvedFallbackRate);
+                                const newTotal = verifiedDays * effectiveDailyRate;
                                 const existingPaid = Number(
                                     p.paid_amount || 
-                                    (p.status === 'Paid' ? (p.total_amount || (Number(p.days_worked || 0) * (p.daily_rate || 800))) : 0)
+                                    (p.status === 'Paid' ? (p.total_amount || (Number(p.days_worked || 0) * effectiveDailyRate)) : 0)
                                 );
                                 const advance = Number(p.advance_amount || 0);
                                 const newNet = Math.max(0, newTotal - existingPaid - advance);
@@ -787,6 +804,7 @@ export default function HR() {
                                 supabase.from('payroll').update({
                                     days_worked: verifiedDays,
                                     days_counted: verifiedDays,
+                                    daily_rate: effectiveDailyRate,
                                     total_amount: newTotal,
                                     net_balance: newNet,
                                     paid_amount: existingPaid,
@@ -794,13 +812,14 @@ export default function HR() {
                                     period_start: updatedStart,
                                     period_end: updatedEnd,
                                     service_month: derivedMonth,
-                                    ...(asgnEnd ? { type: 'final' } : {})
+                                    ...(shouldMarkFinal ? { type: 'final' } : {})
                                 }).eq('id', p.id).then();
 
                                 return {
                                     ...enrichedBase,
                                     days_worked: verifiedDays,
                                     days_counted: verifiedDays,
+                                    daily_rate: effectiveDailyRate,
                                     total_amount: newTotal,
                                     net_balance: newNet,
                                     paid_amount: existingPaid,
@@ -808,7 +827,7 @@ export default function HR() {
                                     period_start: updatedStart,
                                     period_end: updatedEnd,
                                     service_month: derivedMonth,
-                                    ...(asgnEnd ? { type: 'final' } : {})
+                                    ...(shouldMarkFinal ? { type: 'final' } : {})
                                 };
                             }
                         }
@@ -1438,14 +1457,28 @@ export default function HR() {
         setIsSubmitting(true);
 
         try {
+            const editedDays = Number(editingPayroll.days_worked || 0);
+            const rate = Number(editingPayroll.daily_rate || 0);
+            const adv = Number(editingPayroll.advance_amount || 0);
+            const paid = Number(editingPayroll.paid_amount || 0);
+            const updatedTotal = rate > 0 ? editedDays * rate : Number(editingPayroll.total_amount ?? (Number(editingPayroll.net_balance || 0) + paid + adv));
+            const updatedPayroll = {
+                ...editingPayroll,
+                days_worked: editedDays,
+                days_counted: editedDays,
+                total_amount: updatedTotal,
+            };
+
             const { error } = await supabase.from('payroll').update({
-                days_worked: editingPayroll.days_worked,
+                days_worked: editedDays,
+                days_counted: editedDays,
+                total_amount: updatedTotal,
                 net_balance: editingPayroll.net_balance
             }).eq('id', editingPayroll.id);
 
             if (error) throw error;
 
-            setPayrollItems(prev => prev.map(p => p.id === editingPayroll.id ? editingPayroll : p));
+            setPayrollItems(prev => prev.map(p => p.id === editingPayroll.id ? updatedPayroll : p));
             setIsEditPayrollModalOpen(false);
             toast.success(`Payslip for ${editingPayroll.worker} updated successfully.`);
         } catch (error: any) {
@@ -1498,8 +1531,14 @@ export default function HR() {
         try {
             const worker = workers.find(w => w.id === item.worker_id || w.name === item.worker);
             
-            let hoursPerDay = 10;
+            let hoursPerDay = item.hours_per_day || 10;
             let period = '';
+            const sliceStartStr = (item.period_start || item.start_date || '').split('T')[0];
+            const sliceEndStr = (item.period_end || item.end_date || '').split('T')[0];
+            if (sliceStartStr && sliceEndStr) {
+                period = `${format(new Date(sliceStartStr), 'dd MMM yyyy')} – ${format(new Date(sliceEndStr), 'dd MMM yyyy')}`;
+            }
+
             if (item.assignment_id) {
                 const { data: assignment } = await supabase
                     .from('worker_assignments')
@@ -1511,7 +1550,7 @@ export default function HR() {
                     if (assignment.hours_per_day) {
                         hoursPerDay = assignment.hours_per_day;
                     }
-                    if (assignment.start_date && assignment.end_date) {
+                    if (!period && assignment.start_date && assignment.end_date) {
                         const start = format(new Date(assignment.start_date), 'dd MMM yyyy');
                         const end = format(new Date(assignment.end_date), 'dd MMM yyyy');
                         period = `${start} – ${end}`;
@@ -1519,12 +1558,8 @@ export default function HR() {
                 }
             }
 
-            if (!period && item.period_start && item.period_end) {
-                const start = format(new Date(item.period_start), 'dd MMM yyyy');
-                const end = format(new Date(item.period_end), 'dd MMM yyyy');
-                period = `${start} – ${end}`;
-            } else if (!period) {
-                period = item.service_month || item.month || 'May 2026';
+            if (!period) {
+                period = item.service_month || item.month || format(new Date(), 'MMMM yyyy');
             }
 
             const doc = new jsPDF();
@@ -1599,9 +1634,33 @@ export default function HR() {
 
             const days = getDays(item);
             let periodDays = daysInCalendarMonth();
-            if (item.start_date && item.end_date) {
-                periodDays = periodDaysInclusive(new Date(item.start_date), new Date(item.end_date));
+            if (sliceStartStr && sliceEndStr) {
+                periodDays = periodDaysInclusive(new Date(sliceStartStr), new Date(sliceEndStr));
             }
+
+            // Load real Full/Half/Absent breakdown from attendance when worker & range are known
+            let attBreakdown = { full: days, half: 0, absent: 0, effectiveDays: days };
+            const workerUuid = item.worker_id || worker?.id;
+            if (workerUuid && sliceStartStr && sliceEndStr) {
+                const baseAttQ = () => supabase
+                    .from('attendance')
+                    .select('duty_date, status, is_half_day, is_absent')
+                    .eq('worker_id', workerUuid)
+                    .gte('duty_date', sliceStartStr)
+                    .lte('duty_date', sliceEndStr);
+
+                let attRows: any[] = [];
+                if (item.assignment_id && !String(item.assignment_id).startsWith('temp-')) {
+                    const res = await baseAttQ().eq('assignment_id', item.assignment_id);
+                    attRows = (!res.error && res.data && res.data.length > 0) ? res.data : ((await baseAttQ()).data || []);
+                } else {
+                    attRows = (await baseAttQ()).data || [];
+                }
+                if (attRows.length > 0) {
+                    attBreakdown = summarizeAttendanceBreakdown(attRows);
+                }
+            }
+
             const pay = calculateWorkerPay({
                 rate_10hr: worker?.rate_10hr,
                 rate_24hr: worker?.rate_24hr,
@@ -1610,8 +1669,9 @@ export default function HR() {
                 hoursPerDay: item.hours_per_day ?? hoursPerDay,
             });
             const totalEarning = item.total_amount != null ? Number(item.total_amount) : pay.gross;
-            const advance = Number(item.advance_amount ?? item.advance_paid ?? item.worker_assignments?.advance_paid ?? 0);
-            const netBalance = totalEarning - advance;
+            const advance = Number(item.advance_amount ?? 0);
+            const alreadyPaid = Number(item.paid_amount || 0);
+            const netBalance = Math.max(0, totalEarning - advance - alreadyPaid);
             const earningsLabel = pay.earningsLine.replace(/₹/g, 'Rs. ');
 
             autoTable(doc, {
@@ -1621,9 +1681,9 @@ export default function HR() {
                 head: [['Attendance Summary', 'Value']],
                 body: [
                     ['Total Days in Period', `${periodDays} days`],
-                    ['Days Present', `${days} days`],
-                    ['Half Days', `0 days`],
-                    ['Days Absent', `0 days`],
+                    ['Days Present', `${attBreakdown.full} days`],
+                    ['Half Days', `${attBreakdown.half} days`],
+                    ['Days Absent', `${attBreakdown.absent} days`],
                     ['Effective Working Days', `${days} days`],
                 ],
                 columnStyles: { 0: { cellWidth: 110 }, 1: { halign: 'right' } },
@@ -1752,10 +1812,7 @@ export default function HR() {
                 const paidAmount = Math.max(0, totalEarning - advance);
                 setPayrollItems(prev =>
                     prev.map(p => {
-                        const sameRow =
-                            p.id === item.id ||
-                            (item.assignment_id && p.assignment_id === item.assignment_id) ||
-                            (savedId && p.id === savedId);
+                        const sameRow = p.id === item.id || (savedId && p.id === savedId);
                         if (!sameRow) return p;
                         return {
                             ...p,
@@ -1788,52 +1845,72 @@ export default function HR() {
         toast.loading("Analyzing active attendance logs and calculating daily fees...", { id: 'payroll-gen' });
 
         try {
-            // Group attendance by worker to find unique days worked
-            const attendanceByWorker: Record<string, Set<string>> = {};
-            attendanceLogs.forEach(log => {
-                if (log.worker_id && log.date) {
-                    if (!attendanceByWorker[log.worker_id]) {
-                        attendanceByWorker[log.worker_id] = new Set();
-                    }
-                    attendanceByWorker[log.worker_id].add(log.date);
-                }
-            });
+            const now = new Date();
+            const monthStartStr = format(new Date(now.getFullYear(), now.getMonth(), 1), 'yyyy-MM-dd');
+            const monthEndStr = format(now, 'yyyy-MM-dd');
+            const serviceMonthLabel = format(now, 'MMMM yyyy');
+
+            const { data: monthAttLogs, error: attErr } = await supabase
+                .from('attendance')
+                .select('worker_id, assignment_id, duty_date, status, is_half_day, is_absent')
+                .gte('duty_date', monthStartStr)
+                .lte('duty_date', monthEndStr);
+            if (attErr) throw attErr;
 
             const newPayrollEntries: any[] = [];
             const emailAttachments: any[] = [];
 
-            // Calculate fees per worker based on contract rates (monthly vs short-term)
-            for (const [workerId, datesSet] of Object.entries(attendanceByWorker)) {
-                const daysWorked = datesSet.size;
+            for (const activeAssignment of activeAssignments) {
+                const workerId = activeAssignment.employee_id;
                 const worker = workers.find(w => w.id === workerId);
+                if (!worker) continue;
 
-                if (worker) {
-                    const activeAssignment = activeAssignments.find((a: any) => a.employee_id === workerId);
-                    const assignmentHours = activeAssignment?.hours_per_day;
-                    const pay = calculateWorkerPay({
-                        rate_10hr: worker.rate_10hr,
-                        rate_24hr: worker.rate_24hr,
-                        daysWorked,
-                        periodDays: daysInCalendarMonth(),
-                        hoursPerDay: assignmentHours,
-                    });
-                    const appliedRate = pay.dailyRateForDisplay;
-                    const totalCost = pay.gross;
-                    const deposit = worker.deposit_received || 0;
-                    const netBalance = totalCost - deposit;
+                // Skip if a payroll row for this assignment already covers this period
+                const alreadyExists = payrollItems.some(p =>
+                    !p._isSynthetic &&
+                    p.assignment_id === activeAssignment.id &&
+                    p.period_start <= monthEndStr &&
+                    (p.period_end || monthEndStr) >= monthStartStr
+                );
+                if (alreadyExists) continue;
 
-                    newPayrollEntries.push({
-                        worker: worker.name,
-                        client_name: worker.assigned_client || '99Care Internal',
-                        days_worked: daysWorked,
-                        daily_rate: appliedRate,
-                        total_amount: totalCost,
-                        deposit_received: deposit,
-                        net_balance: netBalance,
-                        status: netBalance > 0 ? 'Pending Payment' : (netBalance < 0 ? 'Refund Due' : 'Settled'),
-                        period_start: new Date().toISOString().slice(0, 10), // Placeholder for demo
-                        period_end: new Date().toISOString().slice(0, 10) // Placeholder for demo
-                    });
+                const logs = (monthAttLogs || []).filter((l: any) =>
+                    l.worker_id === workerId && (!l.assignment_id || l.assignment_id === activeAssignment.id)
+                );
+                const daysWorked = countWorkedDaysFromAttendance(logs);
+                if (daysWorked <= 0) continue;
+
+                const assignmentHours = activeAssignment.hours_per_day;
+                const pay = calculateWorkerPay({
+                    rate_10hr: worker.rate_10hr,
+                    rate_24hr: worker.rate_24hr,
+                    daysWorked,
+                    periodDays: daysInCalendarMonth(),
+                    hoursPerDay: assignmentHours,
+                });
+                const appliedRate = pay.dailyRateForDisplay;
+                const totalCost = pay.gross;
+                const netBalance = totalCost;
+                const clientName = activeAssignment.clients?.client_name || worker.assigned_client || '99Care Internal';
+
+                newPayrollEntries.push({
+                    worker: worker.name,
+                    worker_id: worker.id,
+                    assignment_id: activeAssignment.id,
+                    client_name: clientName,
+                    days_worked: daysWorked,
+                    days_counted: daysWorked,
+                    daily_rate: appliedRate,
+                    total_amount: totalCost,
+                    deposit_received: 0,
+                    net_balance: netBalance,
+                    status: netBalance > 0 ? 'Pending Payment' : 'Settled',
+                    period_start: monthStartStr,
+                    period_end: monthEndStr,
+                    service_month: serviceMonthLabel,
+                    payslip_type: 'worker',
+                    payroll_type: 'payslip',
+                });
 
                     // --- 1. Generate PDF Worker Payslip (Tax Invoice Theme) ---
                     const workerDoc = new jsPDF();
@@ -1891,7 +1968,7 @@ export default function HR() {
                     workerDoc.setFontSize(9);
                     workerDoc.setTextColor(71, 85, 105);
                     workerDoc.text(`Designation: ${worker.role}`, 14, 62);
-                    workerDoc.text(`Assigned Client: ${worker.assigned_client || 'N/A'}`, 14, 68);
+                    workerDoc.text(`Assigned Client: ${clientName}`, 14, 68);
 
                     // Right: Payslip meta
                     workerDoc.setFont('helvetica', 'bold');
@@ -1914,7 +1991,7 @@ export default function HR() {
                             ['Working Days', `${daysWorked} days`],
                             ['Earnings', pay.earningsLine.replace(/₹/g, 'Rs. ')],
                             ['Total Amount', `Rs. ${totalCost.toFixed(2)}`],
-                            ['Advance / Deductions', `- Rs. ${deposit.toFixed(2)}`],
+                            ['Advance / Deductions', `- Rs. 0.00`],
                         ],
                         columnStyles: { 0: { cellWidth: 110 }, 1: { halign: 'right' } },
                     });
@@ -1984,7 +2061,7 @@ export default function HR() {
                     clientDoc.text("MONTHLY TAX INVOICE", 14, 30);
                     clientDoc.setFontSize(10);
                     clientDoc.setTextColor(71, 85, 105);
-                    clientDoc.text(`Bill To: ${worker.assigned_client || 'General Client'}`, 14, 45);
+                    clientDoc.text(`Bill To: ${clientName}`, 14, 45);
                     clientDoc.text(`Service For: ${worker.name} (${worker.role})`, 14, 52);
                     clientDoc.text(`Invoice #INV-${Math.floor(Math.random()*10000)}`, 14, 59);
                     clientDoc.text(`Billing Period: ${currentMonth}/${currentYear}`, 14, 66);
@@ -2014,10 +2091,9 @@ export default function HR() {
                         content: workerPdfBase64
                     });
                     emailAttachments.push({
-                        filename: `Client_Invoice_${(worker.assigned_client || 'Client').replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.pdf`,
+                        filename: `Client_Invoice_${clientName.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.pdf`,
                         content: clientPdfBase64
                     });
-                }
             }
 
             if (newPayrollEntries.length > 0) {
@@ -2149,23 +2225,25 @@ export default function HR() {
             const totalCost = pay.gross;
 
             const advance = Number(manualPayrollData.advanceAmount) || 0;
-            const deposit = worker.deposit_received || 0;
-            // The net balance is total cost minus deposit (from client) and minus advance (given to worker)
-            const netBalance = totalCost - deposit - advance;
+            const netBalance = Math.max(0, totalCost - advance);
 
             const payrollEntry = {
                 worker: worker.name,
-                client_name: manualPayrollData.clientNameOverride || worker.assigned_client || 'No Active Client',
+                worker_id: worker.id,
+                assignment_id: activeAssignment?.id ?? null,
+                client_name: manualPayrollData.clientNameOverride || activeAssignment?.clients?.client_name || worker.assigned_client || 'No Active Client',
                 days_worked: daysWorked,
+                days_counted: daysWorked,
                 daily_rate: appliedRate,
                 total_amount: totalCost,
-                deposit_received: deposit,
+                deposit_received: 0,
                 advance_amount: advance,
                 net_balance: netBalance,
-                status: netBalance > 0 ? 'Pending Payment' : (netBalance < 0 ? 'Refund Due' : 'Settled'),
-                period_start: new Date().toISOString().slice(0, 10),
-                period_end: new Date().toISOString().slice(0, 10),
+                status: netBalance > 0 ? 'Pending Payment' : 'Settled',
+                period_start: start,
+                period_end: end,
                 service_month: serviceMonth,
+                payslip_type: 'worker',
                 payroll_type: manualPayrollData.type
             };
 
@@ -2252,7 +2330,6 @@ export default function HR() {
                     ['Working Days', `${daysWorked} days`],
                     ['Salary Per Day', `Rs. ${appliedRate.toFixed(2)}`],
                     ['Total Amount', `Rs. ${totalCost.toFixed(2)}`],
-                    ['Security Deposit Adjustment', `- Rs. ${deposit.toFixed(2)}`],
                     ['Advance Paid', `- Rs. ${advance.toFixed(2)}`],
                 ],
                 columnStyles: { 0: { cellWidth: 110 }, 1: { halign: 'right' } },

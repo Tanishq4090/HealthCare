@@ -10,7 +10,7 @@ import {
     RefreshCw, Clock, Bot, ArrowRight, Globe,
     Calendar, MapPin, Phone, MessageCircle
 } from 'lucide-react';
-import { computePayrollBalance, fetchAllAttendanceLogs } from '../utils/payrollDispatch';
+import { computePayrollBalance, fetchAllAttendanceLogs, computeDashboardPayrollItems } from '../utils/payrollDispatch';
 
 type ActivityItem = {
     id: string;
@@ -283,109 +283,13 @@ export default function Dashboard() {
             });
             setUrgentClientBills(unpaidBillsList);
 
-            // 6. Staff Payables (Wages Due) — Matching HR Payroll's Reconciled Engine
-            const rawValid = (payrolls || []).filter((p: any) => !!p.worker);
-            const sortedDb = [...rawValid].sort((a: any, b: any) => {
-                if (a.type === 'final' && b.type !== 'final') return -1;
-                if (b.type === 'final' && a.type !== 'final') return 1;
-                return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+            // 6. Staff Payables (Wages Due) — Using HR Payroll's Reconciled Engine
+            const allPayrollItems = computeDashboardPayrollItems({
+                payrolls: payrolls || [],
+                assignments: assignmentsData || [],
+                attendance: attendanceData || [],
+                employees: employees || [],
             });
-
-            const seenAsgnKeys = new Set<string>();
-            const dedupedDbRows: any[] = [];
-            for (const p of sortedDb) {
-                const key = p.assignment_id ? `asgn_${p.assignment_id}` : `wc_${(p.worker || '').trim().toLowerCase()}_${(p.client_name || '').trim().toLowerCase()}_${p.period_start || ''}`;
-                if (seenAsgnKeys.has(key)) continue;
-                seenAsgnKeys.add(key);
-                dedupedDbRows.push(p);
-            }
-
-            const existingAssignmentIds = new Set(dedupedDbRows.map(p => p.assignment_id).filter(Boolean));
-            const enrichedDbRows = dedupedDbRows.map((p: any) => {
-                const empId = p.worker_id || (employees || []).find((e: any) => e.full_name === p.worker)?.id;
-                const matchedAsgn = (assignmentsData || []).find((a: any) => a.id === p.assignment_id || (empId && a.employee_id === empId));
-                const asgnStatus = matchedAsgn ? matchedAsgn.assignment_status : (p.type === 'final' ? 'completed' : 'active');
-                const isOngoingActive = asgnStatus === 'active' || p.type !== 'final';
-                const isUnsettled = p.status === 'Pending Payment' || p.status === 'Pending' || p.status === 'Partially Paid';
-
-                if ((isOngoingActive || isUnsettled) && empId) {
-                    const sStr = matchedAsgn?.start_date ? matchedAsgn.start_date.split('T')[0] : (p.period_start ? p.period_start.split('T')[0] : '');
-                    const eStr = matchedAsgn?.end_date ? matchedAsgn.end_date.split('T')[0] : (p.period_end ? p.period_end.split('T')[0] : '');
-                    const workerAttendance = (attendanceData || []).filter((s: any) => {
-                        if (s.worker_id !== empId) return false;
-                        if (s.assignment_id && p.assignment_id && s.assignment_id !== p.assignment_id && (!matchedAsgn || s.assignment_id !== matchedAsgn.id)) {
-                            return false;
-                        }
-                        const d = s.duty_date;
-                        if (sStr && d < sStr) return false;
-                        if (eStr && d > eStr) return false;
-                        return true;
-                    });
-                    if (workerAttendance.length > 0) {
-                        const presentCount = workerAttendance.filter((s: any) => !s.is_half_day && s.status !== 'Half Day' && (s.status === 'Present' || s.status === 'present' || s.status === 'On Duty')).length;
-                        const halfCount = workerAttendance.filter((s: any) => s.is_half_day || s.status === 'Half Day').length;
-                        const verifiedDays = presentCount + (halfCount * 0.5);
-                        if (verifiedDays !== p.days_worked) {
-                            const newTotal = verifiedDays * (p.daily_rate || 800);
-                            const existingPaid = Number(
-                                p.paid_amount || 
-                                (p.status === 'Paid' ? (p.total_amount || (Number(p.days_worked || 0) * (p.daily_rate || 800))) : 0)
-                            );
-                            const advance = Number(p.advance_amount || 0);
-                            const newNet = Math.max(0, newTotal - existingPaid - advance);
-                            const newStatus = newNet === 0 && (existingPaid > 0 || p.status === 'Paid')
-                                ? 'Paid'
-                                : (existingPaid > 0 ? 'Partially Paid' : (p.status === 'Sent' ? 'Sent' : 'Pending Payment'));
-                            return {
-                                ...p,
-                                days_worked: verifiedDays,
-                                total_amount: newTotal,
-                                net_balance: newNet,
-                                paid_amount: existingPaid,
-                                status: newStatus,
-                            };
-                        }
-                    }
-                }
-                return p;
-            });
-
-            const syntheticItems = (assignmentsData || [])
-                .filter((a: any) => a.assignment_status === 'active' && !existingAssignmentIds.has(a.id))
-                .map((a: any) => {
-                    const emp = (employees || []).find((e: any) => e.id === a.employee_id);
-                    const sStr = a.start_date?.split('T')[0];
-                    const eStr = a.end_date?.split('T')[0];
-                    const workerAttendance = (attendanceData || []).filter((s: any) => {
-                        if (s.assignment_id !== a.id) return false;
-                        const d = s.duty_date;
-                        if (sStr && d < sStr) return false;
-                        if (eStr && d > eStr) return false;
-                        return true;
-                    });
-                    const presentCount = workerAttendance.filter((s: any) => !s.is_half_day && s.status !== 'Half Day' && (s.status === 'Present' || s.status === 'present' || s.status === 'On Duty')).length;
-                    const halfCount = workerAttendance.filter((s: any) => s.is_half_day || s.status === 'Half Day').length;
-                    const verifiedDays = presentCount + (halfCount * 0.5);
-                    const dailyRate = a.daily_rate_worker || (a.hours_per_day === 24 ? (emp?.rate_24hr || 1000) : (emp?.rate_10hr || 500));
-                    const totalGross = verifiedDays * dailyRate;
-
-                    const clientObj: any = Array.isArray(a.clients) ? a.clients[0] : a.clients;
-                    return {
-                        id: `synth-${a.id}`,
-                        worker: emp?.full_name || 'Staff',
-                        client_name: clientObj?.client_name || 'Client',
-                        days_worked: verifiedDays,
-                        daily_rate: dailyRate,
-                        total_amount: totalGross,
-                        advance_amount: 0,
-                        net_balance: totalGross,
-                        status: 'Pending Payment',
-                        type: 'recurring',
-                        _isSynthetic: true
-                    };
-                });
-
-            const allPayrollItems = [...enrichedDbRows, ...syntheticItems];
             const totalStaffPayables = allPayrollItems.reduce((sum, item) => sum + computePayrollBalance(item).remainingDue, 0);
 
             // Relieved staff with remaining dues (duties completed)

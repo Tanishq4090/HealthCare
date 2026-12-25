@@ -9,6 +9,7 @@ import { supabase } from '../lib/supabase';
 import { calculateClientServiceDaysFromAttendance } from '../utils/billingRate';
 import { generateAndUploadInvoicePdf } from '../utils/generateInvoicePdf';
 import { format } from 'date-fns';
+import { countWorkedDaysFromAttendance, isSettledPayrollRecord, normalizePayrollDate } from '../utils/payrollDispatch';
 
 // ── Types ─────────────────────────────────────────────────
 
@@ -1039,25 +1040,64 @@ export async function endService(
             });
     }
 
-    // 6. Synchronize workers' payroll records: cap period_end at effectiveEndDate and mark type 'final'
+    // 6. Synchronize open unpaid workers' payroll records: cap period_end at effectiveEndDate, recalculate amount, and never mutate Paid/slice rows
     try {
-        const { data: servicePayrolls } = await supabase
-            .from('payroll')
-            .select('id, worker_id, period_start, period_end, days_worked, daily_rate')
-            .eq('service_id', serviceId);
+        const swaIds = (service.service_worker_assignments || []).map((a: any) => a.id).filter(Boolean);
+        const clientNameNorm = ((service as any).clients?.client_name || '').trim().toLowerCase();
 
-        if (servicePayrolls && servicePayrolls.length > 0) {
-            for (const p of servicePayrolls) {
-                if (p.period_end && p.period_end > effectiveEndDate) {
-                    await supabase
-                        .from('payroll')
-                        .update({
-                            period_end: effectiveEndDate,
-                            type: 'final'
-                        })
-                        .eq('id', p.id);
+        const candidateMap = new Map<string, any>();
+        const { data: byService } = await supabase
+            .from('payroll')
+            .select('id, worker_id, assignment_id, client_name, period_start, period_end, days_worked, daily_rate, paid_amount, advance_amount, status, type, paid_through_date')
+            .eq('service_id', serviceId);
+        (byService || []).forEach(r => candidateMap.set(r.id, r));
+
+        if (workerIds.length > 0) {
+            const { data: byWorkers } = await supabase
+                .from('payroll')
+                .select('id, worker_id, assignment_id, client_name, period_start, period_end, days_worked, daily_rate, paid_amount, advance_amount, status, type, paid_through_date')
+                .in('worker_id', workerIds);
+            (byWorkers || []).forEach(r => {
+                const matchesAsgn = r.assignment_id && (swaIds.includes(r.assignment_id) || r.assignment_id === (service as any).legacy_assignment_id);
+                const matchesClient = clientNameNorm && (r.client_name || '').trim().toLowerCase() === clientNameNorm;
+                if (matchesAsgn || matchesClient) {
+                    candidateMap.set(r.id, r);
                 }
-            }
+            });
+        }
+
+        for (const p of candidateMap.values()) {
+            // Never alter already-settled / paid slices or rows
+            if (isSettledPayrollRecord(p) || p.type === 'slice') continue;
+
+            const pStart = normalizePayrollDate(p.period_start);
+            const pEnd = normalizePayrollDate(p.period_end);
+            if (!pStart || (pEnd && pEnd <= effectiveEndDate)) continue;
+
+            const { data: attRange } = await supabase
+                .from('attendance')
+                .select('duty_date, status, is_half_day, is_absent')
+                .eq('worker_id', p.worker_id)
+                .gte('duty_date', pStart)
+                .lte('duty_date', effectiveEndDate);
+
+            const cappedDays = countWorkedDaysFromAttendance(attRange || []);
+            const rate = Number(p.daily_rate || 0);
+            const cappedTotal = cappedDays * rate;
+            const cappedNet = Math.max(0, cappedTotal - Number(p.paid_amount || 0) - Number(p.advance_amount || 0));
+
+            await supabase
+                .from('payroll')
+                .update({
+                    period_end: effectiveEndDate,
+                    days_worked: cappedDays,
+                    days_counted: cappedDays,
+                    total_amount: cappedTotal,
+                    net_balance: cappedNet,
+                    type: 'final',
+                    updated_at: new Date().toISOString(),
+                })
+                .eq('id', p.id);
         }
     } catch (paySyncErr) {
         console.error('Failed to sync worker payroll dates on service end:', paySyncErr);

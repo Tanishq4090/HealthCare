@@ -57,6 +57,31 @@ export function computePayrollBalance(item: any): PayrollBalanceBreakdown {
     };
 }
 
+function resolveSlicePaidThroughDate(item: Record<string, any>): string {
+    return normalizePayrollDate(item.end_date || item.period_end) || new Date().toISOString().split('T')[0];
+}
+
+async function findExistingPayrollBySlice(
+    assignmentId: string,
+    periodStart?: string | null,
+    periodEnd?: string | null,
+): Promise<string | null> {
+    let query = supabase
+        .from('payroll')
+        .select('id, status')
+        .eq('assignment_id', assignmentId);
+
+    const startISO = normalizePayrollDate(periodStart);
+    const endISO = normalizePayrollDate(periodEnd);
+    if (startISO) query = query.eq('period_start', startISO);
+    if (endISO) query = query.eq('period_end', endISO);
+
+    const { data: rows } = await query.order('created_at', { ascending: false });
+    if (!rows || rows.length === 0) return null;
+    const exactOrUnsettled = rows.find(r => r.status !== 'Paid' && r.status !== 'Settled') || rows[0];
+    return exactOrUnsettled?.id ?? null;
+}
+
 /** Toggle worker payment status between Paid, Partially Paid, and Pending Payment */
 export async function toggleWorkerPaidStatus(
     item: any,
@@ -70,12 +95,13 @@ export async function toggleWorkerPaidStatus(
     const newPaidAmount = isCurrentlyPaid ? 0 : Math.max(0, balance.totalGross - balance.advanceAmount);
     const newNetBalance = isCurrentlyPaid ? Math.max(0, balance.totalGross - balance.advanceAmount) : 0;
     const newStatus = isCurrentlyPaid ? 'Pending Payment' : 'Paid';
+    const paidThrough = isCurrentlyPaid ? null : resolveSlicePaidThroughDate(item);
 
     const payload: any = {
         status: newStatus,
         paid_amount: newPaidAmount,
         net_balance: newNetBalance,
-        paid_through_date: isCurrentlyPaid ? null : new Date().toISOString().split('T')[0],
+        paid_through_date: paidThrough,
         updated_at: new Date().toISOString(),
     };
 
@@ -87,21 +113,12 @@ export async function toggleWorkerPaidStatus(
     }
 
     if (item.assignment_id) {
-        const itemStart = (item.start_date || item.period_start || '').split('T')[0];
-        let query = supabase
-            .from('payroll')
-            .select('id')
-            .eq('assignment_id', item.assignment_id);
+        const itemStart = normalizePayrollDate(item.start_date || item.period_start);
+        const itemEnd = normalizePayrollDate(item.end_date || item.period_end);
+        const existingId = await findExistingPayrollBySlice(item.assignment_id, itemStart, itemEnd);
 
-        if (itemStart) {
-            query = query.eq('period_start', itemStart);
-        }
-
-        const { data: existingRows } = await query;
-        const existing = existingRows && existingRows.length > 0 ? existingRows[0] : null;
-
-        if (existing?.id) {
-            const { error } = await supabase.from('payroll').update(payload).eq('id', existing.id);
+        if (existingId) {
+            const { error } = await supabase.from('payroll').update(payload).eq('id', existingId);
             if (error) throw error;
             await cleanupCoveredPendingForWorker(item.worker_id, item.worker);
             return { newStatus, paidAmount: newPaidAmount, remainingDue: newNetBalance };
@@ -117,14 +134,14 @@ export async function toggleWorkerPaidStatus(
                 days_worked: item.days_worked ?? 0,
                 advance_amount: item.advance_amount ?? 0,
                 deposit_received: item.deposit_received ?? 0,
-                period_start: item.start_date || item.period_start || null,
-                period_end: item.end_date || item.period_end || null,
+                period_start: itemStart || null,
+                period_end: itemEnd || paidThrough || null,
                 service_month: item.month || item.service_month || null,
                 daily_rate: item.daily_rate ?? 0,
                 total_amount: item.total_amount ?? balance.totalGross,
                 net_balance: newNetBalance,
                 paid_amount: newPaidAmount,
-                paid_through_date: isCurrentlyPaid ? null : new Date().toISOString().split('T')[0],
+                paid_through_date: paidThrough,
                 payslip_type: 'worker',
                 payroll_type: 'payslip',
                 status: newStatus,
@@ -150,11 +167,12 @@ export async function markPayslipDispatched(
 ): Promise<string | null> {
     const advance = Number(item.advance_amount || 0);
     const paidAmount = Math.max(0, totals.totalEarning - advance);
+    const paidThrough = resolveSlicePaidThroughDate(item);
     const payload = {
         status: 'Paid',
         paid_amount: paidAmount,
         net_balance: 0,
-        paid_through_date: new Date().toISOString().split('T')[0],
+        paid_through_date: paidThrough,
         total_amount: totals.totalEarning,
         daily_rate: totals.dailyRate ?? item.daily_rate ?? 0,
         worker_phone: totals.workerPhone ?? item.worker_phone ?? null,
@@ -175,21 +193,12 @@ export async function markPayslipDispatched(
     }
 
     if (item.assignment_id) {
-        const itemStart = (item.start_date || item.period_start || '').split('T')[0];
-        let query = supabase
-            .from('payroll')
-            .select('id')
-            .eq('assignment_id', item.assignment_id);
+        const itemStart = normalizePayrollDate(item.start_date || item.period_start);
+        const itemEnd = normalizePayrollDate(item.end_date || item.period_end);
+        const existingId = await findExistingPayrollBySlice(item.assignment_id, itemStart, itemEnd);
 
-        if (itemStart) {
-            query = query.eq('period_start', itemStart);
-        }
-
-        const { data: existingRows } = await query;
-        const existing = existingRows && existingRows.length > 0 ? existingRows[0] : null;
-
-        if (existing?.id) {
-            return applyUpdate(existing.id);
+        if (existingId) {
+            return applyUpdate(existingId);
         }
 
         const { data: inserted, error } = await supabase
@@ -202,8 +211,8 @@ export async function markPayslipDispatched(
                 days_worked: item.days_worked ?? 0,
                 advance_amount: item.advance_amount ?? 0,
                 deposit_received: item.deposit_received ?? 0,
-                period_start: item.start_date || item.period_start || null,
-                period_end: item.end_date || item.period_end || null,
+                period_start: itemStart || null,
+                period_end: itemEnd || paidThrough || null,
                 service_month: item.month || item.service_month || null,
                 ...payload,
             })
@@ -429,8 +438,13 @@ export async function fetchAllAttendanceLogs(
     return allRows;
 }
 
-/** Deduplicate logs by duty_date and compute total worked days (1.0 present, 0.5 half, 0 absent). */
-export function countWorkedDaysFromAttendance(logs: any[]): number {
+/** Deduplicate logs by duty_date and compute full, half, absent, and effective days. */
+export function summarizeAttendanceBreakdown(logs: any[]): {
+    full: number;
+    half: number;
+    absent: number;
+    effectiveDays: number;
+} {
     const byDate = new Map<string, any>();
     for (const log of logs || []) {
         const dateKey = normalizePayrollDate(log?.duty_date);
@@ -439,14 +453,218 @@ export function countWorkedDaysFromAttendance(logs: any[]): number {
         }
     }
 
-    let total = 0;
+    let full = 0;
+    let half = 0;
+    let absent = 0;
     for (const r of byDate.values()) {
         const isHalf = Boolean(r?.is_half_day || r?.status === 'Half Day' || r?.status === 'half_day');
         const isAbs = Boolean(r?.is_absent || r?.status === 'Absent' || r?.status === 'absent');
-        if (isHalf) total += 0.5;
-        else if (!isAbs) total += 1;
+        if (isHalf) half += 1;
+        else if (isAbs) absent += 1;
+        else full += 1;
     }
-    return total;
+    return { full, half, absent, effectiveDays: full + half * 0.5 };
+}
+
+/** Deduplicate logs by duty_date and compute total worked days (1.0 present, 0.5 half, 0 absent). */
+export function countWorkedDaysFromAttendance(logs: any[]): number {
+    return summarizeAttendanceBreakdown(logs).effectiveDays;
+}
+
+/**
+ * Reconcile payroll items for Dashboard KPIs without mutating the DB:
+ * removes covered pending duplicates, syncs unsettled rows against client-scoped attendance,
+ * and generates synthetic active items starting after paid slices.
+ */
+export function computeDashboardPayrollItems(params: {
+    payrolls: any[];
+    assignments: any[];
+    attendance: any[];
+    employees: any[];
+}): any[] {
+    const { payrolls, assignments, attendance, employees } = params;
+    const rawValid = (payrolls || []).filter((p: any) => !!p?.worker);
+
+    // Filter out covered pending rows in memory so Dashboard matches HR without mutating DB
+    const { coveredPendingIds, trimmedPending } = reconcilePendingAgainstPaidSlices(rawValid);
+    const coveredSet = new Set(coveredPendingIds);
+    const trimMap = new Map(trimmedPending.map(t => [t.row.id, t]));
+
+    const reconciledRows = rawValid
+        .filter((p: any) => !coveredSet.has(p.id))
+        .map((p: any) => {
+            const trimmed = trimMap.get(p.id);
+            return trimmed ? { ...p, period_start: trimmed.newStart, period_end: trimmed.newEnd } : p;
+        });
+
+    // Prioritize Paid/Settled rows over duplicate pending rows with the same (assignment, start, end)
+    const sortedDb = [...reconciledRows].sort((a: any, b: any) => {
+        const aPaid = isSettledPayrollRecord(a) ? 1 : 0;
+        const bPaid = isSettledPayrollRecord(b) ? 1 : 0;
+        if (aPaid !== bPaid) return bPaid - aPaid;
+        if (a.type === 'final' && b.type !== 'final') return -1;
+        if (b.type === 'final' && a.type !== 'final') return 1;
+        return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+    });
+
+    const seenKeys = new Set<string>();
+    const dedupedDbRows: any[] = [];
+    for (const p of sortedDb) {
+        const pStart = normalizePayrollDate(p.period_start);
+        const pEnd = normalizePayrollDate(p.period_end);
+        const key = p.assignment_id
+            ? `asgn_${p.assignment_id}_${pStart}_${pEnd}`
+            : `wc_${(p.worker || '').trim().toLowerCase()}_${(p.client_name || '').trim().toLowerCase()}_${pStart}_${pEnd}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        dedupedDbRows.push(p);
+    }
+
+    const enrichedDbRows = dedupedDbRows
+        .map((p: any) => {
+            const empId = p.worker_id || (employees || []).find((e: any) => e.full_name === p.worker)?.id;
+            const pClient = (p.client_name || p.client || '').trim().toLowerCase();
+            const matchedAsgn = (assignments || []).find((a: any) => a.id === p.assignment_id) ||
+                (assignments || []).find((a: any) =>
+                    empId && a.employee_id === empId && (a.clients?.client_name || '').trim().toLowerCase() === pClient
+                );
+
+            // Never recalculate or extend already-settled/paid slices
+            if (isSettledPayrollRecord(p)) return p;
+
+            const isUnsettled = p.status === 'Pending Payment' || p.status === 'Pending' || p.status === 'Partially Paid';
+            if (!isUnsettled || !empId) return p;
+
+            const paidIntervals = getMergedPaidIntervalsForScope(p, reconciledRows);
+            const rawStart = normalizePayrollDate(matchedAsgn?.start_date) || normalizePayrollDate(p.period_start);
+            let effectiveStart = rawStart;
+            for (const iv of paidIntervals) {
+                if (effectiveStart && iv.start <= effectiveStart && iv.end >= effectiveStart) {
+                    effectiveStart = addDaysToISODate(iv.end, 1);
+                }
+            }
+
+            let effectiveEnd = normalizePayrollDate(matchedAsgn?.end_date) || normalizePayrollDate(p.period_end);
+            for (let i = paidIntervals.length - 1; i >= 0; i--) {
+                const iv = paidIntervals[i];
+                if (effectiveEnd && iv.start <= effectiveEnd && iv.end >= effectiveEnd) {
+                    effectiveEnd = addDaysToISODate(iv.start, -1);
+                }
+            }
+
+            const scopedAsgnIds = resolveClientScopedAssignmentIds(p, assignments);
+            const workerAttendance = (effectiveStart && effectiveEnd && effectiveStart > effectiveEnd)
+                ? []
+                : (attendance || []).filter((s: any) => {
+                    if (s.worker_id !== empId) return false;
+                    if (s.assignment_id && scopedAsgnIds.size > 0 && !scopedAsgnIds.has(s.assignment_id)) return false;
+                    const d = normalizePayrollDate(s.duty_date);
+                    if (effectiveStart && d < effectiveStart) return false;
+                    if (effectiveEnd && d > effectiveEnd) return false;
+                    return true;
+                });
+
+            if (workerAttendance.length > 0) {
+                const verifiedDays = countWorkedDaysFromAttendance(workerAttendance);
+                if (verifiedDays === 0 && paidIntervals.length > 0 && Number(p.paid_amount || 0) <= 0) {
+                    return null;
+                }
+                const empObj = (employees || []).find((e: any) => e.id === empId);
+                const fallbackRate = (matchedAsgn?.hours_per_day && matchedAsgn.hours_per_day > 10)
+                    ? (empObj?.rate_24hr || 800)
+                    : (empObj?.rate_10hr || 500);
+                const rate = Number(p.daily_rate || fallbackRate);
+                const newTotal = verifiedDays * rate;
+                const existingPaid = Number(p.paid_amount || 0);
+                const advance = Number(p.advance_amount || 0);
+                const newNet = Math.max(0, newTotal - existingPaid - advance);
+                const newStatus = newNet === 0 && existingPaid > 0
+                    ? 'Paid'
+                    : (existingPaid > 0 ? 'Partially Paid' : (p.status === 'Sent' ? 'Sent' : 'Pending Payment'));
+
+                return {
+                    ...p,
+                    period_start: effectiveStart || p.period_start,
+                    period_end: effectiveEnd || p.period_end,
+                    days_worked: verifiedDays,
+                    total_amount: newTotal,
+                    net_balance: newNet,
+                    status: newStatus,
+                };
+            }
+            return p;
+        })
+        .filter(Boolean);
+
+    // Create synthetic items for active assignments that have no unsettled DB payroll row
+    const seenActiveWorkerClient = new Set<string>();
+    const syntheticItems = (assignments || [])
+        .filter((a: any) => {
+            if (a.assignment_status !== 'active' || !a.employee_id) return false;
+            const wcKey = `${a.employee_id}_${a.client_id || (a.clients?.client_name || '').trim().toLowerCase()}`;
+            if (seenActiveWorkerClient.has(wcKey)) return false;
+            seenActiveWorkerClient.add(wcKey);
+
+            const hasUnsettledDb = reconciledRows.some((p: any) => {
+                if (isSettledPayrollRecord(p)) return false;
+                return p.assignment_id === a.id || doPayrollRowsShareScope(p, {
+                    worker_id: a.employee_id,
+                    assignment_id: a.id,
+                    client_name: a.clients?.client_name,
+                });
+            });
+            return !hasUnsettledDb;
+        })
+        .map((a: any) => {
+            const emp = (employees || []).find((e: any) => e.id === a.employee_id);
+            const paidIntervals = getMergedPaidIntervalsForScope({
+                worker_id: a.employee_id,
+                assignment_id: a.id,
+                client_name: a.clients?.client_name,
+            }, reconciledRows);
+
+            let sStr = normalizePayrollDate(a.start_date);
+            for (const iv of paidIntervals) {
+                if (sStr && iv.start <= sStr && iv.end >= sStr) {
+                    sStr = addDaysToISODate(iv.end, 1);
+                }
+            }
+            const eStr = normalizePayrollDate(a.end_date);
+
+            const workerAttendance = (sStr && eStr && sStr > eStr)
+                ? []
+                : (attendance || []).filter((s: any) => {
+                    if (s.worker_id !== a.employee_id) return false;
+                    if (s.assignment_id && s.assignment_id !== a.id) return false;
+                    const d = normalizePayrollDate(s.duty_date);
+                    if (sStr && d < sStr) return false;
+                    if (eStr && d > eStr) return false;
+                    return true;
+                });
+
+            const verifiedDays = countWorkedDaysFromAttendance(workerAttendance);
+            const dailyRate = a.daily_rate_worker || ((a.hours_per_day && a.hours_per_day > 10) ? (emp?.rate_24hr || 800) : (emp?.rate_10hr || 500));
+            const totalGross = verifiedDays * dailyRate;
+            const clientObj: any = Array.isArray(a.clients) ? a.clients[0] : a.clients;
+
+            return {
+                id: `synth-${a.id}`,
+                worker: emp?.full_name || 'Staff',
+                worker_id: a.employee_id,
+                assignment_id: a.id,
+                client_name: clientObj?.client_name || 'Client',
+                days_worked: verifiedDays,
+                daily_rate: dailyRate,
+                total_amount: totalGross,
+                advance_amount: 0,
+                net_balance: totalGross,
+                status: 'Pending Payment',
+                type: 'recurring',
+                _isSynthetic: true,
+            };
+        });
+
+    return [...enrichedDbRows, ...syntheticItems];
 }
 
 function formatSliceLabel(startISO: string, endISO: string): string {
