@@ -56,27 +56,27 @@
   "rewrites": [
     {
       "source": "/admin(.*)",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/login",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/duty/(.*)",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/id-card/(.*)",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/client/confirm-staff/(.*)",
-      "destination": "/app-shell.html"
+      "destination": "/app-shell"
     },
     {
       "source": "/(.*)",
-      "destination": "/index.html"
+      "destination": "/app-shell"
     }
   ]
 }

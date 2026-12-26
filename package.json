@@ -9,7 +9,7 @@
     "dev:os": "cross-env VITE_APP_MODE=os vite --port 5173 --strictPort",
     "build": "tsc -b && vite build",
     "build:public": "node scripts/set-robots.mjs public && cross-env VITE_APP_MODE=public tsc -b && cross-env VITE_APP_MODE=public vite build && cross-env VITE_APP_MODE=public vite build --ssr src/entry-server.tsx --outDir dist-ssr && node scripts/prerender.mjs",
-    "build:os": "node scripts/set-robots.mjs os && cross-env VITE_APP_MODE=os tsc -b && cross-env VITE_APP_MODE=os vite build",
+    "build:os": "node scripts/set-robots.mjs os && cross-env VITE_APP_MODE=os tsc -b && cross-env VITE_APP_MODE=os vite build && node -e \"import('node:fs').then(fs=>fs.copyFileSync('dist-os/index.html','dist-os/app-shell.html'))\"",
     "lint": "eslint .",
     "preview": "vite preview"
   },
