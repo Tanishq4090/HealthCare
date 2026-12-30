@@ -19,6 +19,16 @@ import RequestDeletionModal from '../components/common/RequestDeletionModal';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { normalizePhoneDigits, phoneLast10, phonesMatch } from '../utils/phone';
 import { maskPhoneNumber } from '../utils/phoneMask';
+import {
+    doesWhatsAppLogMatchLead,
+    getLatestDeliveryLogForLead,
+    getPhoneSuffixes,
+    getWhatsAppDeliveryMeta,
+    isWhatsAppLogFailed,
+    mergeWhatsAppChatMessages,
+    verifyWhatsAppDeliveryByWamid,
+} from '../utils/whatsappDelivery';
+import { WhatsAppStatusIndicator } from '../components/common/WhatsAppStatusIndicator';
 import { buildVoiceCallIntakePrefill, buildLeadIntakePrefill } from '../utils/voiceCallIntake';
 import { buildConsentFlowActionData, buildBabyCareFlowActionData, buildPatientCareFlowActionData, resolveLeadDisplayName } from '../utils/consentFlow';
 import {
@@ -184,9 +194,10 @@ const buildWhatsAppFailureNotification = (log: any) => {
     const payload = log?.payload || {};
     const template = payload.templateName || payload.type || 'WhatsApp message';
     const recipient = payload.original_recipient || payload.phone || 'client';
+    const meta = getWhatsAppDeliveryMeta(log);
     return {
-        title: 'WhatsApp Send Failed',
-        body: `${template} failed for ${recipient}. ${log.error_message || 'Check delivery logs.'}`,
+        title: 'WhatsApp Delivery Failed',
+        body: `${template} failed for ${recipient}. ${meta.reason}`,
     };
 };
 
@@ -336,9 +347,9 @@ export default function CRM() {
         try {
             const { data } = await supabase
                 .from('whatsapp_logs')
-                .select('id, status, error_message, payload, created_at')
+                .select('id, sid, status, error_code, error_message, payload, created_at')
                 .order('created_at', { ascending: false })
-                .limit(20);
+                .limit(200);
             if (data) setDeliveryLogs(data);
         } catch (err) { }
     };
@@ -357,11 +368,15 @@ export default function CRM() {
         }
     };
 
-    const notifyAttention = (key: string, title: string, body: string) => {
+    const notifyAttention = (key: string, title: string, body: string, variant: 'success' | 'error' = 'success') => {
         if (!key || notifiedAttentionIds.current.has(key)) return;
         notifiedAttentionIds.current.add(key);
 
-        toast.success(title, { description: body, duration: 7000 });
+        if (variant === 'error') {
+            toast.error(title, { description: body, duration: 8000 });
+        } else {
+            toast.success(title, { description: body, duration: 7000 });
+        }
 
         if ("Notification" in window && Notification.permission === "granted") {
             new Notification(title, { body, icon: '/favicon.ico' });
@@ -477,12 +492,15 @@ export default function CRM() {
             .subscribe();
 
         const whatsappFailureSub = supabase.channel('realtime_whatsapp_failures_v2')
-            .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'whatsapp_logs' }, (payload) => {
-                const log = payload.new;
-                if (log?.status === 'failed' || log?.status === 'error' || log?.error_message) {
-                    setDeliveryLogs(prev => [log, ...prev.filter(item => item.id !== log.id)].slice(0, 20));
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'whatsapp_logs' }, (payload) => {
+                const log = payload.new as any;
+                if (!log?.id) return;
+
+                setDeliveryLogs(prev => [log, ...prev.filter(item => item.id !== log.id)].slice(0, 200));
+
+                if (isWhatsAppLogFailed(log)) {
                     const notification = buildWhatsAppFailureNotification(log);
-                    notifyAttention(`whatsapp:${log.id}`, notification.title, notification.body);
+                    notifyAttention(`whatsapp:${log.id}:${log.status || 'failed'}`, notification.title, notification.body, 'error');
                 }
             })
             .subscribe();
@@ -556,7 +574,7 @@ export default function CRM() {
                 title,
                 desc,
                 time: displayTime,
-                status: log.status === 'error' ? 'error' : 'success'
+                status: isWhatsAppLogFailed(log) ? 'error' : 'success'
             };
         });
     }, [deliveryLogs]);
@@ -579,7 +597,7 @@ export default function CRM() {
             .filter((item): item is NonNullable<typeof item> => Boolean(item));
 
         const failureItems = deliveryLogs
-            .filter((log: any) => log?.status === 'failed' || log?.status === 'error' || log?.error_message)
+            .filter((log: any) => isWhatsAppLogFailed(log))
             .map((log: any) => {
                 const notification = buildWhatsAppFailureNotification(log);
                 return {
@@ -760,104 +778,65 @@ export default function CRM() {
                 .map((p: string) => String(p).replace(/\D/g, ''))
                 .filter(Boolean);
 
-            const phoneSuffixes = [...new Set(
-                digitsList
-                    .map((d: string) => d.length >= 10 ? d.slice(-10) : d)
-                    .filter((d: string) => d.length >= 7)
-            )];
+            const phoneSuffixes = getPhoneSuffixes(rawPhones);
 
-            let messagesList: any[] = [];
+            let dbMsgs: any[] = [];
 
             // 2. Fetch all messages from whatsapp_messages (no date restriction to ensure full history)
             if (phoneSuffixes.length > 0) {
                 const orQuery = phoneSuffixes.map(suffix => `phone.ilike.%${suffix}%`).join(',');
-                const { data: dbMsgs, error: msgError } = await supabase
+                const { data, error: msgError } = await supabase
                     .from("whatsapp_messages")
                     .select("id, role, content, created_at")
                     .or(orQuery)
                     .order("created_at", { ascending: true });
 
-                if (!msgError && dbMsgs) {
-                    messagesList = dbMsgs.map((m: any) => ({
-                        id: m.id,
-                        role: m.role || 'user',
-                        content: m.content || '',
-                        created_at: m.created_at,
-                        source: 'message'
-                    }));
+                if (!msgError && data) {
+                    dbMsgs = data;
                 }
             }
 
-            // 3. Fetch from whatsapp_logs to include template dispatches, AI greetings & quotes not in whatsapp_messages
+            // 3. Fetch whatsapp_logs (newest 500 + targeted phone/lead lookup) so every message gets accurate Meta delivery/failure status
+            let matchedLogs: any[] = [];
             try {
-                const { data: logsData } = await supabase
+                const { data: recentLogs } = await supabase
                     .from('whatsapp_logs')
-                    .select('id, created_at, status, payload')
-                    .order('created_at', { ascending: true })
-                    .limit(300);
+                    .select('id, sid, created_at, status, error_code, error_message, payload')
+                    .order('created_at', { ascending: false })
+                    .limit(500);
 
-                if (logsData) {
-                    const matchedLogs = logsData.filter((log: any) => {
-                        const p = log.payload;
-                        if (!p) return false;
-                        if (lead.id && (p.lead_id === lead.id || p.leadId === lead.id)) return true;
-                        if (lead.duplicate_of_lead_id && (p.lead_id === lead.duplicate_of_lead_id || p.leadId === lead.duplicate_of_lead_id)) return true;
-                        const recipient = String(p.original_recipient || p.contacts?.[0]?.wa_id || p.to || '');
-                        return phoneSuffixes.some(suffix => recipient.includes(suffix));
-                    });
+                const combinedById = new Map<string, any>();
+                (recentLogs || []).forEach((log: any) => combinedById.set(log.id, log));
 
-                    for (const log of matchedLogs) {
-                        const p = log.payload || {};
-                        let text = p.message;
-                        if (!text && p.templateName) {
-                            if (p.templateName === 'post_call_intake') {
-                                const name = p.flowData?.name || (p.templateParams && p.templateParams[0]) || lead.name || 'there';
-                                const service = p.flowData?.service || (p.templateParams && p.templateParams[1]) || 'healthcare';
-                                text = `Hi ${name}, welcome to 99 Care! Please tap the button below to fill out our intake form so we can understand your requirements for ${service}.`;
-                            } else if (p.templateName === 'quote_client_v2') {
-                                const name = (p.templateParams && p.templateParams[0]) || lead.name || 'Customer';
-                                text = `Hello ${name}, please find the customized quotation details for your care request.`;
-                            } else if (p.templateName === 'client_review_request') {
-                                text = `Namaste, we hope you had a great experience with 99 Care! Please share your feedback and review.`;
-                            } else if (p.templateName.includes('consent')) {
-                                text = `Consent form & service agreement sent.`;
-                            } else if (p.templateName.includes('staff')) {
-                                text = `Staff allocation & verified ID card link sent.`;
-                            } else {
-                                text = `[WhatsApp Template Sent: ${p.templateName}]`;
-                            }
+                if (phoneSuffixes.length > 0 || lead.id) {
+                    try {
+                        const filters = [
+                            ...phoneSuffixes.map((suffix) => `payload->>original_recipient.ilike.%${suffix}%`),
+                            ...(lead.id ? [`payload->>lead_id.eq.${lead.id}`, `payload->>leadId.eq.${lead.id}`] : []),
+                        ];
+                        if (filters.length > 0) {
+                            const { data: targetedLogs } = await supabase
+                                .from('whatsapp_logs')
+                                .select('id, sid, created_at, status, error_code, error_message, payload')
+                                .or(filters.join(','))
+                                .order('created_at', { ascending: false })
+                                .limit(100);
+                            (targetedLogs || []).forEach((log: any) => combinedById.set(log.id, log));
                         }
-
-                        if (text && String(text).trim()) {
-                            const logTime = new Date(log.created_at).getTime();
-                            // Check if this log is already represented in messagesList within 30 seconds
-                            const isDuplicate = messagesList.some((m: any) => {
-                                const mTime = new Date(m.created_at).getTime();
-                                return Math.abs(logTime - mTime) < 30000 && (
-                                    m.content.trim() === String(text).trim() ||
-                                    (p.templateName && m.content.includes(p.templateName))
-                                );
-                            });
-
-                            if (!isDuplicate && log.status !== 'failed') {
-                                messagesList.push({
-                                    id: log.id,
-                                    role: 'assistant',
-                                    content: String(text).trim(),
-                                    created_at: log.created_at,
-                                    status: log.status,
-                                    source: 'log'
-                                });
-                            }
-                        }
+                    } catch {
+                        // Fall back cleanly to recentLogs
                     }
                 }
+
+                matchedLogs = Array.from(combinedById.values()).filter((log: any) =>
+                    doesWhatsAppLogMatchLead(log, lead, phoneSuffixes)
+                );
             } catch (logErr) {
                 console.warn('Could not merge whatsapp_logs into chat history:', logErr);
             }
 
-            // 4. Sort unified history chronologically
-            messagesList.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+            // 4. Correlate messages with delivery logs and sort chronologically
+            const messagesList = mergeWhatsAppChatMessages(dbMsgs, matchedLogs, lead.name);
 
             setWhatsappChat(messagesList);
         } catch (err: any) {
@@ -875,20 +854,13 @@ export default function CRM() {
         }
     }, [whatsappChat, isWhatsappChatOpen]);
 
-    // Realtime subscription for incoming WhatsApp messages while chat modal is open
+    // Realtime subscription for incoming WhatsApp messages & delivery status updates while chat modal is open
     useEffect(() => {
         if (!isWhatsappChatOpen || !selectedWhatsappLead) return;
 
-        const targetPhones = [selectedWhatsappLead.whatsapp_number, selectedWhatsappLead.phone].filter(Boolean);
-        const suffixes = [...new Set(
-            targetPhones
-                .map((p: string) => String(p).replace(/\D/g, ''))
-                .filter(Boolean)
-                .map((d: string) => d.length >= 10 ? d.slice(-10) : d)
-                .filter((d: string) => d.length >= 7)
-        )];
+        const suffixes = getPhoneSuffixes([selectedWhatsappLead.whatsapp_number, selectedWhatsappLead.phone]);
 
-        if (suffixes.length === 0) return;
+        if (suffixes.length === 0 && !selectedWhatsappLead.id) return;
 
         const channel = supabase
             .channel(`whatsapp_chat_${selectedWhatsappLead.id || 'realtime'}`)
@@ -909,10 +881,72 @@ export default function CRM() {
                                 role: newMsg.role || 'user',
                                 content: newMsg.content || '',
                                 created_at: newMsg.created_at || new Date().toISOString(),
+                                deliveryMeta: newMsg.role === 'assistant' ? getWhatsAppDeliveryMeta(null) : undefined,
                                 source: 'message'
                             }];
                         });
                     }
+                }
+            )
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'whatsapp_logs' },
+                (payload) => {
+                    const updatedLog = payload.new as any;
+                    if (!updatedLog || !doesWhatsAppLogMatchLead(updatedLog, selectedWhatsappLead, suffixes)) return;
+
+                    const deliveryMeta = getWhatsAppDeliveryMeta(updatedLog);
+                    setWhatsappChat((prev) => {
+                        const logTime = new Date(updatedLog.created_at || 0).getTime();
+                        let matched = false;
+                        const next = prev.map((entry) => {
+                            if (entry.sid && updatedLog.sid && entry.sid === updatedLog.sid) {
+                                matched = true;
+                                return {
+                                    ...entry,
+                                    status: updatedLog.status,
+                                    error_code: updatedLog.error_code,
+                                    error_message: updatedLog.error_message,
+                                    deliveryMeta,
+                                };
+                            }
+                            if (entry.id === updatedLog.id) {
+                                matched = true;
+                                return {
+                                    ...entry,
+                                    sid: updatedLog.sid,
+                                    status: updatedLog.status,
+                                    error_code: updatedLog.error_code,
+                                    error_message: updatedLog.error_message,
+                                    deliveryMeta,
+                                };
+                            }
+                            if (
+                                !matched &&
+                                entry.role === 'assistant' &&
+                                !entry.sid &&
+                                Math.abs(new Date(entry.created_at || 0).getTime() - logTime) <= 120_000
+                            ) {
+                                matched = true;
+                                return {
+                                    ...entry,
+                                    sid: updatedLog.sid,
+                                    status: updatedLog.status,
+                                    error_code: updatedLog.error_code,
+                                    error_message: updatedLog.error_message,
+                                    deliveryMeta,
+                                };
+                            }
+                            return entry;
+                        });
+
+                        if (matched) return next;
+                        return mergeWhatsAppChatMessages(
+                            next.filter((m) => m.source === 'message'),
+                            [updatedLog],
+                            selectedWhatsappLead.name
+                        );
+                    });
                 }
             )
             .subscribe();
@@ -2094,6 +2128,8 @@ export default function CRM() {
 
         // Declare callForTranscript before try so the catch block can reference it
         let callForTranscript: any = call;
+        let resolvedLeadIdForCatch: string | null = null;
+        let greetingClaimedFresh = false;
 
         try {
             let finalLeadId: string | null = null;
@@ -2104,6 +2140,7 @@ export default function CRM() {
                 await wait(attempt === 1 ? 700 : 1200);
             }
 
+            resolvedLeadIdForCatch = finalLeadId;
             callForTranscript = finalLeadId ? { ...call, lead_id: finalLeadId } : call;
 
             if (finalLeadId) {
@@ -2122,6 +2159,7 @@ export default function CRM() {
                 });
 
                 const claimSucceeded = claimResult && claimResult.length > 0;
+                greetingClaimedFresh = claimSucceeded;
 
                 if (!claimSucceeded && !isManual) {
                     // Another process already sent the greeting — skip silently
@@ -2190,19 +2228,22 @@ export default function CRM() {
                 throw new Error(data.error || 'WhatsApp delivery failed — template may be paused or rejected by Meta.');
             }
 
-            // Step 3: Verify delivery by checking whatsapp_logs was written
-            await new Promise(r => setTimeout(r, 1500)); // give DB a moment to write
-            const { data: verifyLog } = await supabase
-                .from('whatsapp_logs')
-                .select('id, status')
-                .or(`payload->>'original_recipient'.ilike.%${last10}%`)
-                .filter('payload->>templateName', 'eq', 'post_call_intake')
-                .order('created_at', { ascending: false })
-                .limit(1)
-                .maybeSingle();
+            // Step 3: Verify delivery by checking whatsapp_logs (catches fast async Meta rejections like 131042)
+            const sentWamid = data?.messages?.[0]?.id || null;
+            const verification = await verifyWhatsAppDeliveryByWamid(
+                supabase,
+                sentWamid,
+                last10,
+                'post_call_intake',
+                1800
+            );
+
+            if (verification.meta.state === 'failed') {
+                throw new Error(verification.meta.reason);
+            }
 
             const deliveryConfirmed =
-                verifyLog?.status === 'success' || verifyLog?.status === 'accepted_by_meta';
+                verification.meta.state === 'delivered' || verification.meta.state === 'read';
 
             await upsertCallTranscriptStatus(callForTranscript, callPhoneDigits || digits, 'GREETING_SENT');
             setCalls((prev) =>
@@ -2263,13 +2304,21 @@ export default function CRM() {
             const prefillHint = `${intakePrefill.flowData.service || intakePrefill.service} · ${intakePrefill.shiftLabel}`;
             const resendNote = isManual ? ' (resent)' : '';
             dismissToast(manualToastId);
+            fetchDeliveryLogs();
             if (deliveryConfirmed) {
-                toast.success(`✅ Greeting sent to ${firstName}${resendNote}! Prefill: ${prefillHint}`);
+                toast.success(`✅ Greeting delivered to ${firstName}${resendNote}! Prefill: ${prefillHint}`);
             } else {
-                toast.success(`✅ Greeting dispatched to ${firstName}${resendNote}. Prefill: ${prefillHint}`);
+                toast.info(`Greeting queued for ${firstName}${resendNote} — awaiting WhatsApp delivery confirmation. Prefill: ${prefillHint}`);
             }
         } catch (err: any) {
             console.error('[Greeting Error]', err.message);
+
+            if (greetingClaimedFresh && resolvedLeadIdForCatch) {
+                await supabase
+                    .from('crm_leads')
+                    .update({ greeting_sent: false, greeting_sent_at: null })
+                    .eq('id', resolvedLeadIdForCatch);
+            }
 
             const errCode = `GREETING_ERROR: ${err.message?.slice(0, 200)}`;
             await upsertCallTranscriptStatus(callForTranscript, callPhoneDigits || digits, errCode);
@@ -2279,6 +2328,7 @@ export default function CRM() {
 
             setCallGreetingStatus(prev => ({ ...prev, [callKey]: 'error' }));
             dismissToast(manualToastId);
+            fetchDeliveryLogs();
             toast.error(`❌ Greeting failed: ${err.message}`, { duration: 8000 });
         } finally {
             processingCalls.current.delete(callKey);
@@ -3725,6 +3775,19 @@ export default function CRM() {
         if (!response.ok || resData.success === false) {
             throw new Error(resData.error || `Dispatch failed: HTTP ${response.status}`);
         }
+        const sentWamid = resData?.messages?.[0]?.id || null;
+        const verification = await verifyWhatsAppDeliveryByWamid(
+            supabase,
+            sentWamid,
+            phoneDigits.slice(-10),
+            templateMap[action],
+            1800
+        );
+        if (verification.meta.state === 'failed') {
+            fetchDeliveryLogs();
+            throw new Error(verification.meta.reason);
+        }
+        fetchDeliveryLogs();
         return resData;
     };
 
@@ -4016,6 +4079,7 @@ export default function CRM() {
     const handleDispatchMessage = async () => {
         setIsAgentModalOpen(false);
         const toastId = toast.loading(`Dispatching AI Message to ${agentTargetLead?.name || 'Lead'}...`);
+        let greetingClaimedHere = false;
 
         try {
             let phoneDigits = '918000044090'; // Default to test number
@@ -4101,7 +4165,8 @@ export default function CRM() {
                 const { data: claimResult } = await supabase.rpc('claim_greeting_send', {
                     target_lead_id: agentTargetLead.id
                 });
-                const claimSucceeded = claimResult && claimResult.length > 0;
+                const claimSucceeded = Boolean(claimResult && claimResult.length > 0);
+                greetingClaimedHere = claimSucceeded;
                 // Log the attempt regardless
                 await supabase.from('crm_lead_activity').insert([{
                     lead_id: agentTargetLead.id,
@@ -4177,6 +4242,25 @@ export default function CRM() {
                 throw new Error(errMsg.trim());
             }
 
+            // Wait briefly for async Meta delivery webhook status (catches immediate failures like 131042)
+            toast.loading("Verifying WhatsApp delivery...", { id: toastId });
+            const sentWamid = resData?.messages?.[0]?.id || null;
+            const deliveryVerification = await verifyWhatsAppDeliveryByWamid(
+                supabase,
+                sentWamid,
+                phoneDigits.slice(-10),
+                undefined,
+                1800
+            );
+
+            if (deliveryVerification.meta.state === 'failed') {
+                throw new Error(deliveryVerification.meta.reason);
+            }
+
+            const deliveryConfirmed =
+                deliveryVerification.meta.state === 'delivered' ||
+                deliveryVerification.meta.state === 'read';
+
             // Post-dispatch pipeline advancement
             if (agentTargetLead) {
                 // If Inquiry -> move to In Discussion
@@ -4188,7 +4272,11 @@ export default function CRM() {
                     }).eq('id', agentTargetLead.id);
 
                     await handleMoveLead(agentTargetLead.id, 'In Discussion');
-                    toast.success(`Greeting dispatched! Moved ${agentTargetLead.name} to In Discussion.`, { id: toastId, duration: 4000 });
+                    if (deliveryConfirmed) {
+                        toast.success(`Greeting delivered! Moved ${agentTargetLead.name} to In Discussion.`, { id: toastId, duration: 4000 });
+                    } else {
+                        toast.info(`Greeting queued for ${agentTargetLead.name} (awaiting delivery confirmation) — moved to In Discussion.`, { id: toastId, duration: 4500 });
+                    }
                 }
                 // If it was quotations -> move to Quotation Sent and SAVE the rates for auto-estimation later
                 else if (agentTargetAction === 'quotation') {
@@ -4201,11 +4289,19 @@ export default function CRM() {
                     }).eq('id', agentTargetLead.id);
 
                     await logActivity(agentTargetLead.id, 'quotation_sent', `Quotation sent: ₹${monthlyRate}/mo`);
-                    toast.success(`Quotation sent! Moved ${agentTargetLead.name} to Quotation Sent and saved pricing for auto-estimation.`, { id: toastId, duration: 4000 });
+                    if (deliveryConfirmed) {
+                        toast.success(`Quotation delivered! Moved ${agentTargetLead.name} to Quotation Sent.`, { id: toastId, duration: 4000 });
+                    } else {
+                        toast.info(`Quotation queued for ${agentTargetLead.name} (awaiting delivery confirmation).`, { id: toastId, duration: 4500 });
+                    }
                 }
                 else if (agentTargetAction === 'consent') {
                     await logActivity(agentTargetLead.id, 'consent_sent', 'Consent form link sent');
-                    toast.success(`Consent Form dispatched to ${agentTargetLead.name}!`, { id: toastId, duration: 4000 });
+                    if (deliveryConfirmed) {
+                        toast.success(`Consent Form delivered to ${agentTargetLead.name}!`, { id: toastId, duration: 4000 });
+                    } else {
+                        toast.info(`Consent Form queued for ${agentTargetLead.name} — awaiting delivery confirmation.`, { id: toastId, duration: 4500 });
+                    }
                     // Dispatch secondary work form after 1.5s
                     setTimeout(() => { dispatchWorkFormForLead(agentTargetLead).catch(e => console.error('Work form dispatch failed', e)); }, 1500);
                 }
@@ -4216,10 +4312,17 @@ export default function CRM() {
                     if (selectedWorker && assignmentResult) {
                         // Assignment was already created in confirmWorkerSelection
                         // The WhatsApp message (with real ID card link) was just dispatched above
-                        toast.success(
-                            `✅ ${selectedWorker.name || selectedWorker.full_name} assigned to ${agentTargetLead.name}! ID card link sent via WhatsApp.`,
-                            { id: toastId, duration: 6000 }
-                        );
+                        if (deliveryConfirmed) {
+                            toast.success(
+                                `✅ ${selectedWorker.name || selectedWorker.full_name} assigned to ${agentTargetLead.name}! ID card link delivered via WhatsApp.`,
+                                { id: toastId, duration: 6000 }
+                            );
+                        } else {
+                            toast.info(
+                                `${selectedWorker.name || selectedWorker.full_name} assigned to ${agentTargetLead.name}. WhatsApp ID card link queued (awaiting delivery confirmation).`,
+                                { id: toastId, duration: 6000 }
+                            );
+                        }
                         // Clean up
                         setAssignmentResult(null);
                     } else {
@@ -4262,7 +4365,11 @@ export default function CRM() {
                             .eq('id', agentTargetLead.id);
                     }
                     await handleMoveLead(agentTargetLead.id, 'Deposit Pending');
-                    toast.success(`Deposit Invoice dispatched! Moved ${agentTargetLead.name} to Deposit Pending.`, { id: toastId, duration: 4000 });
+                    if (deliveryConfirmed) {
+                        toast.success(`Deposit Invoice delivered! Moved ${agentTargetLead.name} to Deposit Pending.`, { id: toastId, duration: 4000 });
+                    } else {
+                        toast.info(`Deposit Invoice queued for ${agentTargetLead.name} — awaiting delivery confirmation.`, { id: toastId, duration: 4500 });
+                    }
                 }
                 else if (agentTargetAction === 'billing') {
                     if (invoicePdfUrl) {
@@ -4275,11 +4382,19 @@ export default function CRM() {
                             .eq('assignment_status', 'active');
                     }
                     await handleMoveLead(agentTargetLead.id, 'Monthly Billing');
-                    toast.success(`Billing Invoice dispatched! Moved ${agentTargetLead.name} to Monthly Billing.`, { id: toastId, duration: 4000 });
+                    if (deliveryConfirmed) {
+                        toast.success(`Billing Invoice delivered! Moved ${agentTargetLead.name} to Monthly Billing.`, { id: toastId, duration: 4000 });
+                    } else {
+                        toast.info(`Billing Invoice queued for ${agentTargetLead.name} — awaiting delivery confirmation.`, { id: toastId, duration: 4500 });
+                    }
                 }
                 // Default acknowledgment
                 else {
-                    toast.success(`WhatsApp message delivered to +${phoneDigits}!`, { id: toastId, duration: 4000 });
+                    if (deliveryConfirmed) {
+                        toast.success(`WhatsApp message delivered to +${phoneDigits}!`, { id: toastId, duration: 4000 });
+                    } else {
+                        toast.info(`WhatsApp message queued for +${phoneDigits} — awaiting delivery confirmation.`, { id: toastId, duration: 4500 });
+                    }
                 }
 
                 fetchDeliveryLogs();
@@ -4287,7 +4402,14 @@ export default function CRM() {
 
         } catch (error: any) {
             console.error('Dispatch error:', error);
-            toast.error(error.message || 'Error pushing to WhatsApp Cloud API', { id: toastId });
+            if (greetingClaimedHere && agentTargetLead?.id) {
+                await supabase
+                    .from('crm_leads')
+                    .update({ greeting_sent: false, greeting_sent_at: null })
+                    .eq('id', agentTargetLead.id);
+            }
+            fetchDeliveryLogs();
+            toast.error(error.message || 'Error pushing to WhatsApp Cloud API', { id: toastId, duration: 7000 });
         }
     };
 
@@ -6589,10 +6711,11 @@ export default function CRM() {
                                                                             <button
                                                                                 type="button"
                                                                                 onClick={() => fetchWhatsappChat(item)}
-                                                                                className="p-1 rounded-md text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
+                                                                                className="p-1 rounded-md text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer inline-flex items-center gap-1"
                                                                                 title={`Chat with ${item.name} on WhatsApp`}
                                                                             >
                                                                                 <MessageCircle className="w-3.5 h-3.5" />
+                                                                                <WhatsAppStatusIndicator log={getLatestDeliveryLogForLead(deliveryLogs, item)} variant="dot" tooltipAlign="right" />
                                                                             </button>
                                                                             <button
                                                                                 type="button"
@@ -6739,10 +6862,11 @@ export default function CRM() {
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => fetchWhatsappChat(item)}
-                                                                        className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer"
+                                                                        className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer inline-flex items-center gap-1"
                                                                         title="WhatsApp chat"
                                                                     >
                                                                         <MessageCircle className="w-3.5 h-3.5" />
+                                                                        <WhatsAppStatusIndicator log={getLatestDeliveryLogForLead(deliveryLogs, item)} variant="dot" tooltipAlign="right" />
                                                                     </button>
                                                                     <button
                                                                         type="button"
@@ -6900,9 +7024,8 @@ export default function CRM() {
                                                                 if (serviceName === 'Unknown' || serviceName === '') serviceName = null;
                                                                 if (shiftBubble === '' || shiftBubble === 'Unknown') shiftBubble = null;
                                                                 if (serviceLocation === ', , , ' || serviceLocation === '') serviceLocation = null;
-                                                                const deliveryLog = deliveryLogs
-                                                                    .filter((l) => l.payload?.lead_id === item.id)
-                                                                    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0];
+                                                                const deliveryLog = getLatestDeliveryLogForLead(deliveryLogs, item);
+                                                                const deliveryMeta = deliveryLog ? getWhatsAppDeliveryMeta(deliveryLog) : null;
                                                                     
                                                                 // Extract active workers from services
                                                                 let activeWorkers: string[] = [];
@@ -7002,9 +7125,10 @@ export default function CRM() {
                                                                                                     e.stopPropagation();
                                                                                                     fetchWhatsappChat(item);
                                                                                                 }}
-                                                                                                className="p-1 rounded-md text-slate-400 hover:text-[#1AA6A8] hover:bg-emerald-50 transition-colors cursor-pointer"
+                                                                                                className="p-1 rounded-md text-slate-400 hover:text-[#1AA6A8] hover:bg-emerald-50 transition-colors cursor-pointer inline-flex items-center gap-1"
                                                                                             >
                                                                                                 <MessageCircle className="w-3.5 h-3.5" />
+                                                                                                <WhatsAppStatusIndicator meta={deliveryMeta} variant="dot" tooltipAlign="right" />
                                                                                             </button>
                                                                                         </div>
                                                                                     </div>
@@ -7369,16 +7493,22 @@ export default function CRM() {
                                                                                         <Phone className="w-3 h-3 text-slate-400 shrink-0" />
                                                                                         {formatPhoneNumber(item.whatsapp_number || item.phone) || 'No phone'}
                                                                                     </span>
-                                                                                    {deliveryLog && (
-                                                                                        <span className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${deliveryLog.status === 'failed' || deliveryLog.status === 'error'
+                                                                                    {deliveryMeta && (
+                                                                                        <span
+                                                                                            className={`inline-flex items-center gap-1 shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${deliveryMeta.state === 'failed'
                                                                                                 ? 'bg-red-100 text-red-700'
-                                                                                                : deliveryLog.status === 'delivered'
+                                                                                                : deliveryMeta.state === 'delivered'
                                                                                                     ? 'bg-green-100 text-green-700'
-                                                                                                    : deliveryLog.status === 'read'
+                                                                                                    : deliveryMeta.state === 'read'
                                                                                                         ? 'bg-blue-100 text-blue-700'
-                                                                                                        : 'bg-slate-100 text-slate-500'
-                                                                                            }`} title={deliveryLog.error_message || undefined}>
-                                                                                            {deliveryLog.status === 'accepted_by_meta' ? 'sent' : deliveryLog.status}
+                                                                                                        : deliveryMeta.state === 'pending'
+                                                                                                            ? 'bg-amber-100 text-amber-700'
+                                                                                                            : 'bg-slate-100 text-slate-500'
+                                                                                            }`}
+                                                                                            title={deliveryMeta.reason}
+                                                                                        >
+                                                                                            <WhatsAppStatusIndicator meta={deliveryMeta} variant="dot" tooltipAlign="right" />
+                                                                                            {deliveryMeta.label.toLowerCase()}
                                                                                         </span>
                                                                                     )}
                                                                                     <button
@@ -8659,27 +8789,38 @@ export default function CRM() {
                                                         </span>
                                                     </div>
                                                 )}
-                                                <div className={`flex ${isAI ? 'justify-start' : 'justify-end'}`}>
-                                                    <div className={`max-w-[78%] rounded-xl px-3.5 py-2.5 shadow-sm flex flex-col relative ${isAI ? 'bg-white rounded-tl-none border border-slate-100' : 'bg-[#d9fdd3] rounded-tr-none border border-emerald-100'}`}>
-                                                        <div className="flex items-center gap-1.5 mb-1">
-                                                            <span className={`text-[10px] font-bold uppercase tracking-wider ${isAI ? 'text-primary' : 'text-emerald-800'}`}>
-                                                                {isAI ? '99 Care AI' : (selectedWhatsappLead.name || 'Lead')}
-                                                            </span>
-                                                            {msg.source === 'log' && (
-                                                                <span className="text-[9px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.2 rounded">
-                                                                    System Log
-                                                                </span>
-                                                            )}
+                                                {(() => {
+                                                    const deliveryMeta = isAI ? (msg.deliveryMeta || getWhatsAppDeliveryMeta(msg)) : null;
+                                                    const isFailed = deliveryMeta?.state === 'failed';
+                                                    return (
+                                                        <div className={`flex ${isAI ? 'justify-start' : 'justify-end'}`}>
+                                                            <div className={`max-w-[78%] rounded-xl px-3.5 py-2.5 shadow-sm flex flex-col relative ${isAI
+                                                                ? isFailed
+                                                                    ? 'min-w-[220px] bg-red-50/90 rounded-tl-none border border-red-200'
+                                                                    : 'bg-white rounded-tl-none border border-slate-100'
+                                                                : 'bg-[#d9fdd3] rounded-tr-none border border-emerald-100'
+                                                            }`}>
+                                                                <div className="flex items-center gap-1.5 mb-1">
+                                                                    <span className={`text-[10px] font-bold uppercase tracking-wider ${isAI ? (isFailed ? 'text-red-700' : 'text-primary') : 'text-emerald-800'}`}>
+                                                                        {isAI ? '99 Care AI' : (selectedWhatsappLead.name || 'Lead')}
+                                                                    </span>
+                                                                    {msg.source === 'log' && (
+                                                                        <span className="text-[9px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.2 rounded">
+                                                                            System Log
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                <p className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed break-words">{msg.content}</p>
+                                                                <div className="flex items-center justify-end gap-1.5 mt-1 ml-4">
+                                                                    <span className="text-[10px] text-slate-400">{time}</span>
+                                                                    {isAI && (
+                                                                        <WhatsAppStatusIndicator meta={deliveryMeta} variant="bubble" tooltipAlign="right" />
+                                                                    )}
+                                                                </div>
+                                                            </div>
                                                         </div>
-                                                        <p className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed break-words">{msg.content}</p>
-                                                        <div className="flex items-center justify-end gap-1 mt-1 ml-4">
-                                                            <span className="text-[10px] text-slate-400">{time}</span>
-                                                            {isAI && (
-                                                                <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                </div>
+                                                    );
+                                                })()}
                                             </div>
                                         );
                                     })}
@@ -8790,9 +8931,10 @@ export default function CRM() {
                                 type="button"
                                 onClick={() => fetchWhatsappChat(selectedInspectorLead)}
                                 title="View WhatsApp Chat History"
-                                className="p-2 rounded-full hover:bg-emerald-50 hover:text-emerald-600 transition-colors text-slate-500 bg-white border border-slate-200 shadow-sm"
+                                className="p-2 rounded-full hover:bg-emerald-50 hover:text-emerald-600 transition-colors text-slate-500 bg-white border border-slate-200 shadow-sm inline-flex items-center gap-1"
                             >
                                 <MessageCircle className="w-4 h-4" />
+                                <WhatsAppStatusIndicator log={getLatestDeliveryLogForLead(deliveryLogs, selectedInspectorLead)} variant="dot" tooltipAlign="right" />
                             </button>
                             <button
                                 onClick={() => setSelectedInspectorLead(null)}
