@@ -1,38 +1,10 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { CheckCircle2, XCircle, Clock, ChevronDown, ChevronUp, Loader2, Users, ChevronLeft, ChevronRight, AlertTriangle, UserMinus, Lock, Coffee, QrCode, MapPin } from 'lucide-react';
+import { CheckCircle2, XCircle, Clock, ChevronDown, ChevronUp, Loader2, Users, ChevronLeft, ChevronRight, AlertTriangle, UserMinus, Lock, QrCode, MapPin } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { toast } from 'sonner';
 import { format, eachDayOfInterval, parseISO, isAfter, isToday, isBefore, startOfDay } from 'date-fns';
 
-interface BreakInterval {
-  start: string;
-  end?: string | null;
-}
-
-function parseAttendanceBreaks(notes?: string | null): { breaks: BreakInterval[]; totalBreakMinutes: number } {
-  if (!notes) return { breaks: [], totalBreakMinutes: 0 };
-  try {
-    const parsed = JSON.parse(notes);
-    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.breaks)) {
-      const breaks = parsed.breaks.filter((b: any) => b && typeof b.start === 'string') as BreakInterval[];
-      let totalMs = 0;
-      const nowMs = Date.now();
-      for (const b of breaks) {
-        const s = new Date(b.start).getTime();
-        const e = b.end ? new Date(b.end).getTime() : nowMs;
-        if (Number.isFinite(s) && Number.isFinite(e) && e > s) {
-          totalMs += e - s;
-        }
-      }
-      return { breaks, totalBreakMinutes: Math.max(0, Math.round(totalMs / 60000)) };
-    }
-  } catch {
-    // plain text note
-  }
-  return { breaks: [], totalBreakMinutes: 0 };
-}
-
-function formatBreakTimeIst(iso?: string | null): string {
+function formatPunchTimeIst(iso?: string | null): string {
   if (!iso) return 'Ongoing';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '--:--';
@@ -58,8 +30,6 @@ interface AttendanceDay {
   distanceMeters?: number | null;
   checkInSelfieUrl?: string | null;
   checkOutSelfieUrl?: string | null;
-  breaks?: BreakInterval[];
-  totalBreakMinutes?: number;
   rawStatus?: string | null;
 }
 
@@ -281,8 +251,6 @@ export default function AssignmentAttendancePanel({ assignment, onSummaryChange,
           };
         }
 
-        const parsedBreaks = currentRec ? parseAttendanceBreaks(currentRec.notes) : { breaks: [], totalBreakMinutes: 0 };
-
         return {
           date: dateStr,
           status: currentRec
@@ -298,8 +266,6 @@ export default function AssignmentAttendancePanel({ assignment, onSummaryChange,
           distanceMeters: currentRec?.distance_meters ?? null,
           checkInSelfieUrl: currentRec?.check_in_selfie_url || null,
           checkOutSelfieUrl: currentRec?.check_out_selfie_url || null,
-          breaks: parsedBreaks.breaks,
-          totalBreakMinutes: parsedBreaks.totalBreakMinutes,
           rawStatus: currentRec?.status || null,
         };
       });
@@ -683,25 +649,10 @@ export default function AssignmentAttendancePanel({ assignment, onSummaryChange,
             {(() => {
               const todayStr = format(today, 'yyyy-MM-dd');
               const todayRec = days.find(d => d.date === todayStr);
-              const activeBrk = todayRec?.breaks?.find(b => !b.end);
-              if (activeBrk) {
-                return (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-200">
-                    <Coffee className="w-3.5 h-3.5" /> On Break ({todayRec?.totalBreakMinutes || 0}m)
-                  </span>
-                );
-              }
               if (todayRec?.rawStatus === 'On Duty') {
                 return (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-teal-100 text-teal-800 border border-teal-200">
-                    <QrCode className="w-3.5 h-3.5" /> On Duty ({formatBreakTimeIst(todayRec.checkInTime)})
-                  </span>
-                );
-              }
-              if ((todayRec?.totalBreakMinutes || 0) > 0) {
-                return (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                    <Coffee className="w-3.5 h-3.5" /> {todayRec?.totalBreakMinutes}m break today
+                    <QrCode className="w-3.5 h-3.5" /> On Duty ({formatPunchTimeIst(todayRec.checkInTime)})
                   </span>
                 );
               }
@@ -801,7 +752,7 @@ export default function AssignmentAttendancePanel({ assignment, onSummaryChange,
                       <div className="text-[10px] font-bold uppercase tracking-wide">{format(d, 'EEE')}</div>
                       <div className="text-sm font-bold mt-0.5">{format(d, 'd')}</div>
                       <div className="text-[9px] text-current/70">{format(d, 'MMM')}</div>
-                      {(dayData?.checkInMethod === 'qr' || dayData?.checkInMethod === 'gps_selfie' || (dayData?.totalBreakMinutes || 0) > 0) && (
+                      {(dayData?.checkInMethod === 'qr' || dayData?.checkInMethod === 'gps_selfie') && (
                         <div className="mt-1 flex items-center justify-center gap-1 flex-wrap">
                           {dayData?.checkInMethod === 'qr' && (
                             <span className="text-[8px] font-extrabold uppercase px-1 py-0.2 rounded bg-teal-100 text-teal-800 border border-teal-200">
@@ -811,11 +762,6 @@ export default function AssignmentAttendancePanel({ assignment, onSummaryChange,
                           {dayData?.checkInMethod === 'gps_selfie' && (
                             <span className="text-[8px] font-extrabold uppercase px-1 py-0.2 rounded bg-indigo-100 text-indigo-800 border border-indigo-200">
                               Selfie
-                            </span>
-                          )}
-                          {(dayData?.totalBreakMinutes || 0) > 0 && (
-                            <span className="text-[8px] font-extrabold px-1 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200 flex items-center gap-0.5">
-                              <Coffee className="w-2 h-2" /> {dayData?.totalBreakMinutes}m
                             </span>
                           )}
                         </div>
@@ -846,10 +792,10 @@ export default function AssignmentAttendancePanel({ assignment, onSummaryChange,
             </div>
           )}
 
-          {/* QR Punch & Break Timing Log */}
+          {/* Staff App Punches Log */}
           {(() => {
             const detailedLogs = [...days]
-              .filter(d => !d.isBlocked && (d.checkInMethod === 'qr' || d.checkInMethod === 'gps_selfie' || d.checkInMethod === 'client_manual' || (d.breaks && d.breaks.length > 0)))
+              .filter(d => !d.isBlocked && (d.checkInMethod === 'qr' || d.checkInMethod === 'gps_selfie' || d.checkInMethod === 'client_manual'))
               .sort((a, b) => b.date.localeCompare(a.date))
               .slice(0, 7);
 
@@ -857,8 +803,8 @@ export default function AssignmentAttendancePanel({ assignment, onSummaryChange,
               <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-                    <Coffee className="w-3.5 h-3.5 text-amber-600" />
-                    Staff App Punches & Break Timings
+                    <QrCode className="w-3.5 h-3.5 text-teal-600" />
+                    Staff App Punches
                   </span>
                   <span className="text-[11px] font-semibold text-slate-400">
                     {detailedLogs.length} verified log{detailedLogs.length === 1 ? '' : 's'}
@@ -867,88 +813,60 @@ export default function AssignmentAttendancePanel({ assignment, onSummaryChange,
 
                 {detailedLogs.length === 0 ? (
                   <p className="text-xs text-slate-400">
-                    No mobile QR punch-ins or break intervals logged for this assignment yet.
+                    No mobile punch-ins logged for this assignment yet.
                   </p>
                 ) : (
                   <div className="divide-y divide-slate-100">
-                    {detailedLogs.map(log => {
-                      const brks = log.breaks || [];
-                      return (
-                        <div key={log.date} className="py-2 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-slate-800">{format(parseISO(log.date), 'dd MMM')}</span>
-                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase ${
-                              log.checkInMethod === 'qr'
-                                ? 'bg-teal-50 text-teal-700 border border-teal-200'
-                                : log.checkInMethod === 'gps_selfie'
-                                ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                                : 'bg-sky-50 text-sky-700 border border-sky-200'
-                            }`}>
-                              {log.checkInMethod === 'qr' ? 'QR' : log.checkInMethod === 'gps_selfie' ? 'GPS + Selfie' : 'Client'}
+                    {detailedLogs.map(log => (
+                      <div key={log.date} className="py-2 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-800">{format(parseISO(log.date), 'dd MMM')}</span>
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                            log.checkInMethod === 'qr'
+                              ? 'bg-teal-50 text-teal-700 border border-teal-200'
+                              : log.checkInMethod === 'gps_selfie'
+                              ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                              : 'bg-sky-50 text-sky-700 border border-sky-200'
+                          }`}>
+                            {log.checkInMethod === 'qr' ? 'QR' : log.checkInMethod === 'gps_selfie' ? 'GPS + Selfie' : 'Client'}
+                          </span>
+                          {(log.checkInSelfieUrl || log.checkOutSelfieUrl) && (
+                            <span className="inline-flex items-center gap-1.5">
+                              {log.checkInSelfieUrl && (
+                                <a
+                                  href={log.checkInSelfieUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold"
+                                >
+                                  <img src={log.checkInSelfieUrl} alt="In Selfie" className="w-4 h-4 rounded object-cover" /> In
+                                </a>
+                              )}
+                              {log.checkOutSelfieUrl && (
+                                <a
+                                  href={log.checkOutSelfieUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold"
+                                >
+                                  <img src={log.checkOutSelfieUrl} alt="Out Selfie" className="w-4 h-4 rounded object-cover" /> Out
+                                </a>
+                              )}
                             </span>
-                            {(log.checkInSelfieUrl || log.checkOutSelfieUrl) && (
-                              <span className="inline-flex items-center gap-1.5">
-                                {log.checkInSelfieUrl && (
-                                  <a
-                                    href={log.checkInSelfieUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold"
-                                  >
-                                    <img src={log.checkInSelfieUrl} alt="In Selfie" className="w-4 h-4 rounded object-cover" /> In
-                                  </a>
-                                )}
-                                {log.checkOutSelfieUrl && (
-                                  <a
-                                    href={log.checkOutSelfieUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold"
-                                  >
-                                    <img src={log.checkOutSelfieUrl} alt="Out Selfie" className="w-4 h-4 rounded object-cover" /> Out
-                                  </a>
-                                )}
-                              </span>
-                            )}
-                            <span className="text-slate-600 font-medium">
-                              {log.checkInTime ? formatBreakTimeIst(log.checkInTime) : '--'} &rarr;{' '}
-                              {log.checkOutTime ? formatBreakTimeIst(log.checkOutTime) : (log.rawStatus === 'On Duty' ? 'On Duty' : '--')}
-                              {log.hoursWorked ? ` (${log.hoursWorked}h)` : ''}
+                          )}
+                          <span className="text-slate-600 font-medium">
+                            {log.checkInTime ? formatPunchTimeIst(log.checkInTime) : '--'} &rarr;{' '}
+                            {log.checkOutTime ? formatPunchTimeIst(log.checkOutTime) : (log.rawStatus === 'On Duty' ? 'On Duty' : '--')}
+                            {log.hoursWorked ? ` (${log.hoursWorked}h)` : ''}
+                          </span>
+                          {log.distanceMeters !== null && log.distanceMeters !== undefined && (
+                            <span className="text-[10px] text-slate-400 flex items-center gap-0.5">
+                              <MapPin className="w-2.5 h-2.5" /> {log.distanceMeters}m
                             </span>
-                            {log.distanceMeters !== null && log.distanceMeters !== undefined && (
-                              <span className="text-[10px] text-slate-400 flex items-center gap-0.5">
-                                <MapPin className="w-2.5 h-2.5" /> {log.distanceMeters}m
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {brks.length > 0 ? (
-                              <>
-                                {brks.map((b, idx) => (
-                                  <span
-                                    key={idx}
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${
-                                      !b.end
-                                        ? 'bg-amber-100 text-amber-800 border-amber-300'
-                                        : 'bg-amber-50 text-amber-700 border-amber-200'
-                                    }`}
-                                  >
-                                    <Coffee className="w-2.5 h-2.5" />
-                                    {formatBreakTimeIst(b.start)} – {formatBreakTimeIst(b.end)}
-                                  </span>
-                                ))}
-                                <span className="text-[10px] font-extrabold text-amber-700">
-                                  ({log.totalBreakMinutes || 0}m total)
-                                </span>
-                              </>
-                            ) : (
-                              <span className="text-[10px] text-slate-400">No breaks</span>
-                            )}
-                          </div>
+                          )}
                         </div>
-                      );
-                    })}
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
